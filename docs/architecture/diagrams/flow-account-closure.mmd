@@ -1,0 +1,28 @@
+sequenceDiagram
+  actor U as User
+  participant W as Web
+  participant A as API
+  participant D as PostgreSQL
+  participant J as Job dispatcher
+  participant F as Firebase Admin
+
+  U->>W: Close customer account
+  W->>A: DELETE /me/customer
+  A->>D: Check outstanding orders
+  alt outstanding orders exist
+    A-->>W: 409 with actionable reasons
+  else no outstanding orders
+    A->>D: T: customer CLOSED, delete addresses and cart, audit. If final context: identity DELETED, email cleared, keyed tombstone, FIREBASE_DELETE_IDENTITY job (identity_id)
+    D-->>A: commit
+    A-->>W: 204 closed locally (no Firebase call on this path)
+    Note over A,D: Local authorization denies immediately, even while an old Firebase token is still valid.
+    J->>D: Later: claim FIREBASE_DELETE_IDENTITY
+    J->>F: deleteUser(uid from identity row)
+    alt deleted or user-not-found
+      J->>D: job SUCCEEDED and completed_at set, clear firebase_uid
+    else transient failure
+      J->>D: reschedule with capped backoff
+    else attempts exhausted
+      J->>D: DEAD_LETTER for manual admin retry
+    end
+  end

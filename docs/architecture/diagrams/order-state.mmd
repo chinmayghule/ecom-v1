@@ -1,0 +1,14 @@
+stateDiagram-v2
+  [*] --> PENDING_PAYMENT : checkout creates order and holds stock
+  PENDING_PAYMENT --> PAID : payment SUCCEEDED
+  PENDING_PAYMENT --> PAYMENT_FAILED : payment FAILED (restock in guarded T2)
+  PENDING_PAYMENT --> CANCELLED : cancel only when no attempt, the latest attempt is FAILED, or the latest is an undispatched INITIATED (it is failed + restocked in the same tx)
+  PAYMENT_FAILED --> PENDING_PAYMENT : new attempt with a new key
+  PAYMENT_FAILED --> CANCELLED : customer/admin cancels (no restock)
+  PAID --> SHIPPED : every fulfilment SHIPPED or DELIVERED, at least one SHIPPED
+  SHIPPED --> DELIVERED : every store fulfilment DELIVERED
+  PAID --> CANCELLED : refund succeeds before any shipment
+  CANCELLED --> [*]
+  DELIVERED --> [*]
+  note right of PENDING_PAYMENT : UNKNOWN payment keeps the order here and stock remains held until reconciliation. Cancellation is blocked while an attempt is PENDING, UNKNOWN or SUCCEEDED.
+  note right of PAID : A cancellation request keeps the order PAID until the simulated refund succeeds, and a pending or UNKNOWN refund blocks shipment. Aggregate status is PAID while any fulfilment is PENDING, SHIPPED when all are shipped/delivered with at least one shipped, DELIVERED when all delivered. If a fulfilment has already shipped, a successful refund does not restock or cancel - the order keeps its derived status with refund_review_required set until an administrator resolves it.

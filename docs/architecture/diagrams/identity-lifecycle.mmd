@@ -1,0 +1,22 @@
+stateDiagram-v2
+  state "Root identity ACTIVE" as RA {
+    state "Customer context" as Customer {
+      [*] --> CA
+      CA --> CC : close (no outstanding orders)
+      CC --> CA2 : create fresh context (new ID)
+      CA2 --> CC2 : close
+    }
+    --
+    state "Merchant context" as Merchant {
+      [*] --> MA
+      MA --> MC : close (no ACTIVE store, no obligations)
+      MC --> MA2 : create fresh context (new ID)
+      MA2 --> MC2 : close
+    }
+  }
+  state "Root identity DELETED" as RD
+  [*] --> RA
+  RA --> RD : final active context CLOSED (both when both exist)
+  RD --> [*]
+  note right of RA : Either context may be absent. Customer and Merchant contexts are independent and may both be ACTIVE at once. Closing one never reopens or restores it.
+  note right of RD : Root DELETED only when the final context is CLOSED. Email is cleared locally, firebase_uid is retained until provider deletion succeeds, and re-registration is a new identity with a new Firebase UID.

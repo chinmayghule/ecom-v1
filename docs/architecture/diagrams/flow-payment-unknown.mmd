@@ -1,0 +1,29 @@
+sequenceDiagram
+  actor C as Customer
+  participant W as Web
+  participant A as API
+  participant D as PostgreSQL
+  participant P as Mock gateway
+  participant S as Schedule trigger
+  participant N as Neon Function
+
+  C->>W: Checkout
+  W->>A: POST /checkout (Idempotency-Key)
+  A->>D: T1: order PENDING_PAYMENT, attempt INITIATED, stock held, enqueue job
+  A->>D: Dispatch marker: attempt PENDING, dispatched_at=now()
+  A->>P: Charge(attempt, idempotency key)
+  P--xA: timeout or lost response (may have succeeded)
+  A->>D: T2: attempt PENDING -> UNKNOWN, order stays PENDING_PAYMENT, enqueue reconcile job
+  A-->>W: 202 payment outcome unknown
+  Note over D: Stock remains held - no restock on uncertainty
+  S->>N: invoke on schedule
+  N->>A: HMAC tick (forwards invocation ID)
+  A->>D: Claim due reconcile job
+  A->>P: Inquire(idempotency key)
+  alt inquiry confirms success
+    A->>D: attempt UNKNOWN -> SUCCEEDED, order PAID
+  else inquiry confirms failure
+    A->>D: attempt UNKNOWN -> FAILED, order PAYMENT_FAILED, restock in same guarded transaction
+  else inquiry inconclusive
+    A->>D: stay UNKNOWN, reschedule with capped backoff
+  end

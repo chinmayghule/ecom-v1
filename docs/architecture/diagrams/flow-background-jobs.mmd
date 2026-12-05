@@ -1,0 +1,47 @@
+sequenceDiagram
+  participant S as Neon schedule trigger
+  participant N as Neon Function
+  participant A as API job dispatcher
+  participant D as PostgreSQL
+  participant F as Firebase Admin
+
+  S->>N: invoke on schedule
+  Note over N: Reject invocations without trigger context (direct calls)
+  N->>A: POST /internal/jobs/run (HMAC, forwards X-Neon-Trigger-Invocation-Id)
+  A->>D: Reap expired leases
+  A->>D: Claim due jobs within max-jobs/time budget (FOR UPDATE SKIP LOCKED)
+  loop each claimed job
+    alt FIREBASE_DELETE_IDENTITY
+      A->>F: deleteUser(uid)
+      alt success or user-not-found
+        A->>D: mark SUCCEEDED and completed_at, clear firebase_uid
+      else transient failure
+        A->>D: reschedule with capped backoff and jitter
+      else attempts exhausted
+        A->>D: mark DEAD_LETTER
+      end
+    else PAYMENT_RECONCILE
+      A->>D: load attempt and order
+      alt dispatched_at is null
+        alt past grace period
+          A->>D: stale-INITIATED cancel (guarded FAILED, restock, order CANCELLED)
+          A->>D: bounded retries, then escalate
+        else
+          A->>D: reschedule (dispatch may still be in progress)
+        end
+      else
+        A->>A: inquire mock gateway
+        A->>D: guarded transition or reschedule
+      end
+    else REFUND_PROCESS
+      A->>D: load pending/unknown refund
+      A->>A: request idempotent mock refund
+      A->>D: guarded refund and order transition, or reschedule
+    end
+  end
+  alt API healthy
+    A-->>N: 200 processed count
+  else 503 or 429
+    A-->>N: non-2xx + Retry-After
+  end
+  N-->>S: relay status and Retry-After (trigger retries non-2xx)

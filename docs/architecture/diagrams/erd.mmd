@@ -1,0 +1,34 @@
+erDiagram
+  IDENTITY ||--o{ CUSTOMER_ACCOUNT : "may own"
+  IDENTITY ||--o{ MERCHANT_ACCOUNT : "may own"
+  IDENTITY ||--o| IDENTITY_TOMBSTONE : "denied by"
+  CUSTOMER_ACCOUNT ||--o{ ADDRESS : "saves"
+  MERCHANT_ACCOUNT ||--o{ STORE : owns
+  STORE ||--o{ PRODUCT : sells
+  CATEGORY ||--o{ PRODUCT : classifies
+  CATEGORY ||--o{ GALLERY_ASSET : classifies
+  PRODUCT ||--|| INVENTORY : has
+  PRODUCT ||--o{ PRODUCT_IMAGE : shows
+  GALLERY_ASSET ||--o{ PRODUCT_IMAGE : supplies
+  CUSTOMER_ACCOUNT ||--o| CART : has
+  CART ||--o{ CART_ITEM : contains
+  PRODUCT ||--o{ CART_ITEM : referenced_by
+  CUSTOMER_ACCOUNT ||--o{ ORDER : places
+  ORDER ||--o{ ORDER_ITEM : contains
+  STORE ||--o{ ORDER_ITEM : fulfils
+  ORDER ||--o{ ORDER_STORE_FULFILMENT : splits_into
+  STORE ||--o{ ORDER_STORE_FULFILMENT : responsible_for
+  ORDER ||--o{ PAYMENT_ATTEMPT : paid_by
+  PAYMENT_ATTEMPT ||--o{ PAYMENT_EVENT : records
+  ORDER ||--o{ REFUND : refunded_by
+  PAYMENT_ATTEMPT ||--o{ REFUND : refunds
+  ORDER ||--o{ IDEMPOTENCY_KEY : guarded_by
+  JOBS }o--o| IDENTITY : "may target"
+  JOBS }o--o| PAYMENT_ATTEMPT : "may target"
+  JOBS }o--o| ORDER : "may target"
+  ADMIN_ACCOUNT {
+    uuid id PK
+    text firebase_uid UK
+    text email
+    text status
+  }

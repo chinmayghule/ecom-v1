@@ -1,0 +1,19 @@
+sequenceDiagram
+  actor C as Customer
+  participant W as Web
+  participant A as API
+  participant D as PostgreSQL
+  participant P as Mock gateway
+
+  C->>W: Checkout
+  W->>A: POST /checkout (Idempotency-Key, expected_total_paise)
+  A->>D: T1: order PENDING_PAYMENT, items, attempt INITIATED, idempotency row, conditional stock decrement, enqueue job
+  D-->>A: commit
+  A->>D: Dispatch marker: attempt PENDING, dispatched_at=now() (guarded INITIATED -> PENDING)
+  D-->>A: commit
+  A->>P: Charge(attempt, idempotency key)
+  P-->>A: SUCCEEDED
+  A->>D: T2: attempt PENDING -> SUCCEEDED, order PAID, audit event, job succeeded
+  D-->>A: commit
+  A-->>W: 201 order PAID
+  W-->>C: Confirmation

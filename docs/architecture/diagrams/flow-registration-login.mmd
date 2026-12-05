@@ -1,0 +1,31 @@
+sequenceDiagram
+  actor U as User
+  participant W as Next.js app
+  participant F as Firebase Auth
+  participant A as NestJS API
+  participant D as PostgreSQL
+
+  U->>W: Open a protected deep link
+  W->>W: Store validated returnTo
+  W->>F: Sign in or sign up (email + password)
+  F-->>W: ID token and refresh token
+  W->>A: GET /me (Bearer ID token)
+  A->>F: verifyIdToken
+  F-->>A: uid and claims
+  A->>D: Load identity by firebase_uid
+  alt first authenticated request
+    A->>D: Create identity only (no context)
+  end
+  A-->>W: Root identity and active contexts
+  alt no active context
+    W->>A: Explicit onboarding: create account / start selling (display name)
+    A-->>W: New context
+  end
+  alt customer only
+    W->>U: Redirect to returnTo or storefront
+  else merchant only
+    W->>U: Open merchant workspace
+  else both contexts
+    W->>U: Storefront plus an explicit "Open merchant workspace" action in a new tab
+  end
+  Note over W,F: Admin sign-in uses the separate admin Firebase project and the /admin console.

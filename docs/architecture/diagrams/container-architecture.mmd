@@ -1,0 +1,60 @@
+flowchart LR
+  subgraph Web[Next.js web application]
+    SF[Storefront routes]
+    MW[Merchant workspace]
+    AD[Admin console]
+    FBC[Firebase client SDKs]
+    GC[Generated OpenAPI client]
+  end
+
+  subgraph Api[NestJS API]
+    G[Authn + local authorization guards]
+    ID[Identity and account contexts]
+    MS[Merchants and stores]
+    CAT[Catalogue and gallery]
+    INV[Inventory]
+    CART[Cart]
+    CHK[Checkout]
+    PAY[Payments and mock adapter]
+    ORD[Orders and fulfilment]
+    ADM[Administration]
+    JOB[Job dispatcher]
+    AUD[Audit]
+    OAS[OpenAPI assembler]
+  end
+
+  DB[(Neon PostgreSQL)]
+  FB[Firebase ordinary]
+  FBA[Firebase admin]
+  SCH[Neon Function + schedule trigger]
+
+  SF --> GC
+  MW --> GC
+  AD --> GC
+  FBC --> FB
+  FBC --> FBA
+  GC --> G
+  G --> ID
+  G --> MS
+  G --> CAT
+  G --> CART
+  G --> CHK
+  G --> ORD
+  G --> ADM
+  ID --> DB
+  MS --> DB
+  CAT --> DB
+  INV --> DB
+  CART --> DB
+  CHK --> PAY
+  CHK --> INV
+  CHK --> ORD
+  PAY --> DB
+  ORD --> DB
+  ADM --> DB
+  JOB --> DB
+  AUD --> DB
+  OAS --> Api
+  SCH -->|invoke, then HMAC tick| JOB
+  ID -->|verify / Admin SDK| FB
+  ADM -->|verify / Admin SDK| FBA
