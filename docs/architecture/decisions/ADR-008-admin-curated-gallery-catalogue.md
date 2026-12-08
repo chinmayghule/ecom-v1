@@ -1,61 +1,141 @@
-# ADR-008: Admin-Curated Gallery and Simple Catalogue
+# ADR-008: Admin-Curated Image Gallery Catalogue
 
-- **Status:** Confirmed (requirements) / Proposed (data modelling)
-- **Date:** 2026-12-05
+- **Status:** Confirmed (requirements and delete-only lifecycle) / Proposed (data
+  modelling and bulk-import format)
+- **Date:** 2026-12-05 (corrected and split 2026-12-06; delete-only lifecycle and
+  bulk import 2026-12-08)
 - **Decision owner:** project owner (confirmed parts) / architecture baseline (proposed parts)
 
 ## Context
 
-Product images must come from a validated, admin-controlled source. Merchants must not upload files or supply arbitrary URLs, because that would create storage, validation and moderation surface the project does not have. The catalogue also stays deliberately simple: no variants, no SKU matrix and one inventory record per product. Categories are platform-managed, and administrators can take a product down independently of the merchant archiving it.
+Product images must come from a validated, admin-controlled source. Merchants
+simply are not given any upload or arbitrary-URL feature: the product editor
+only lets them pick from the curated gallery, which avoids the storage,
+validation and moderation surface this project does not have. The gallery is a
+reusable catalogue of curated external image URLs with metadata, not a
+per-product upload area.
+
+This ADR covers the **gallery catalogue only**. Product modelling, image
+assignment and gallery presentation are in
+[ADR-014](ADR-014-product-catalogue-and-media.md).
 
 ## Decision
 
 Confirmed requirements:
 
-1. Administrators manage categories; the category list is the single source of product categories.
-2. Administrators curate a gallery of validated external free-stock image URLs with name, category and tags; the gallery is seeded with roughly 200 assets covering common product types.
-3. Merchants select images only from the gallery. Uploads and arbitrary external URLs are rejected.
-4. A product may reference many gallery assets, and a gallery asset may be used by many products (many-to-many through product images).
-5. Deleting a gallery asset soft-deactivates it: the record is retained and hidden from the picker. Products referencing it render a placeholder rather than breaking product, cart or order pages.
-6. A product is simple: no variants, no SKU matrix, and exactly one inventory row.
-7. Product lifecycle status is `DRAFT`, `ACTIVE` or `ARCHIVED`.
-8. An administrator takedown flag is distinct from a merchant archive. A takedown hides a product regardless of the merchant's status and is reversible only by an administrator.
+1. Administrators are the only people who can create, update, delete and manage
+   the curated image URL catalogue.
+2. The catalogue begins with approximately **200 curated image URLs**.
+3. Store appropriate metadata, including alt text, source, creator/licence/
+   attribution information and relevant categorisation.
+4. Images are **deleted, not archived** (owner, 2026-12-08). There is no archival
+   state.
+5. Deleted assets **disappear from the picker** and cannot be newly assigned.
+6. Existing product references to a deleted asset **may become unavailable**. The
+   frontend shows a **"no image found"** fallback rather than an error.
+7. Deletion is **not prevented** merely because products reference the asset, and
+   there is **no automatic reassignment** of affected products.
+8. Merchants can browse, search and filter available images by category/tags and
+   select them for products.
+9. A public Image Credits page is **required** (owner decision, 2026-12-08;
+   U-17 resolved). It lists image sources and attribution.
+10. Administrators can **bulk-import** assets by pasting a JSON document, adding
+    multiple URLs at once (see the import format below).
 
 Proposed data modelling:
 
-- `Category(id, name, slug, status)` managed by administrators; `status` is
-  `ACTIVE` or `ARCHIVED`.
-- `GalleryAsset(id, url, name, category_id, tags, deactivated_at, created_by, timestamps)` with URL validation at write time.
-- `ProductImage(product_id, gallery_asset_id, position)` as the join, with a unique `(product_id, gallery_asset_id)` pair.
-- `Product(id, store_id, category_id, title, slug, description, price_paise, status, admin_taken_down, timestamps)` with unique `(store_id, slug)`.
-- `Inventory(product_id unique, quantity_on_hand, updated_at)` as a one-to-one row.
-- Public listings require `status = ACTIVE` and `admin_taken_down = false`.
+- `GalleryAsset(id, url, name, alt_text, category_id, tags, source,
+  creator, licence, attribution, created_by, created_at, updated_at)` with URL
+  validation at write time. There is no `archived_at` column: deletion removes
+  the row.
+- `category_id` and `tags` support merchant browse/search/filter.
+- **Hard deletion with audit.** Deleting an asset removes it from
+  `GalleryAsset` and writes an audit record containing the asset's metadata
+  (URL, name, category, actor, timestamp) so the removal stays traceable.
+- **Product-image references survive deletion.** `product_images` holds a
+  nullable `gallery_asset_id` with `ON DELETE SET NULL`, plus a URL/alt snapshot
+  taken at assignment time (or an equivalent documented mechanism). After
+  deletion the product page still has the old URL and can attempt to load it,
+  then fall back to the "no image found" placeholder if it fails. No automatic
+  reassignment occurs.
+- Available-for-assignment means the `GalleryAsset` row exists; a deleted asset
+  simply is not in the picker.
+
+Admin JSON bulk import (proposed):
+
+```json
+{
+  "assets": [
+    {
+      "url": "https://example.com/image.jpg",
+      "name": "Ceramic mug",
+      "altText": "A white ceramic mug on a table",
+      "category": "homeware",
+      "tags": ["mug", "ceramic"],
+      "source": "Example Studio",
+      "creator": "Jane Doe",
+      "licence": "CC BY 4.0",
+      "attribution": "Photo by Jane Doe / Example Studio"
+    }
+  ]
+}
+```
+
+Import rules:
+
+- `url` is required, must be **HTTPS**, and its host must pass the same
+  **host allowlist** applied to single-asset creation.
+- `name` and `altText` are required; the remaining metadata fields are optional
+  but validated when present.
+- Batches are **bounded** (for example at most 200 items per import).
+- **Validation errors are reported per item** with the item index and field.
+- Import runs as **all-or-nothing** (one transaction) or returns a documented
+  per-item result; the exact choice is an open refinement, but it must be
+  explicit rather than partial-and-silent.
 
 ## Alternatives considered
 
-- **Merchant image uploads with object storage.** Rejected: adds a storage provider, moderation and cost that the zero-spend scope does not justify.
-- **Arbitrary merchant-supplied external URLs.** Rejected: cannot be validated or kept stable, and enables tracking or malicious content.
-- **Product variants and SKUs.** Rejected: the product model is intentionally simple for Stage 1.
-- **Merchant-managed categories.** Rejected: categories are an administrator-owned taxonomy to keep filtering consistent.
-- **Hard-deleting gallery assets.** Rejected: it would break historical product references; soft-deactivation plus placeholder is required.
-- **One product status field for both archive and takedown.** Rejected: an administrator must be able to override a merchant's publish decision independently.
+- **Merchant image uploads with object storage.** Rejected: adds a storage
+  provider, moderation and cost that the zero-spend scope does not justify.
+- **Arbitrary merchant-supplied external URLs.** Rejected: cannot be validated
+  or kept stable, and enables tracking or malicious content.
+- **Archiving gallery assets instead of deleting them.** Rejected by the owner
+  (2026-12-08): assets are deleted, with a "no image found" fallback for
+  affected product references.
+- **Preventing deletion while products reference an asset.** Rejected: it would
+  let stale assignments block catalogue cleanup, and the fallback handles the
+  broken reference.
+- **Merchant-managed gallery.** Rejected: the gallery is an administrator-owned
+  curated catalogue.
 
 ## Consequences and trade-offs
 
-- No image hosting cost and no upload security surface; image availability depends on the external host.
-- Soft-deactivation means the gallery grows monotonically unless a later archival policy is added.
-- The placeholder path must be implemented in every image-rendering surface, not just the product page.
-- A single inventory row keeps checkout locking simple, at the cost of no per-variant stock.
+- No image hosting cost and no upload security surface; image availability
+  depends on the external host.
+- Hard deletion keeps the catalogue clean, but an external image may disappear
+  at any time; the "no image found" fallback covers both deleted assets and dead
+  URLs.
+- Attribution metadata feeds the required public Image Credits page.
+- External image content is outside the application's control; host allowlisting
+  and CSP reduce but do not eliminate the risk.
+- Bulk import speeds up catalogue growth but widens the validation surface; the
+  host allowlist, HTTPS requirement and per-item error reporting keep it
+  bounded.
 
 ## Evidence
 
 - `.planning/REQUIREMENTS.md` — GALL-01..08, MERC-03..05, ADMN-03..04.
-- `.planning/PROJECT.md` — image-gallery key decision (2026-11-16) and simple-product scope.
-- `master-document.md` — validated external image URLs (line 35) and no product variants (line 47).
-- `docs/architecture/README.md` — confirmed product-model direction (line 38).
-- `docs/architecture/diagrams/erd.mmd` — `PRODUCT_IMAGE`, `GALLERY_ASSET`, `INVENTORY`, `CATEGORY` relationships.
+- `.planning/PROJECT.md` — image-gallery key decision and simple-product scope.
+- `master-document.md` — validated external image URLs.
+- `docs/architecture/README.md` — confirmed product-model direction.
+- `docs/architecture/diagrams/erd.mmd` — `PRODUCT_IMAGE`, `GALLERY_ASSET`,
+  `CATEGORY` relationships.
 
 ## Follow-up / approval required
 
-- Approve the proposed table and column names, URL-validation rules and placeholder behaviour.
-- Confirm whether an administrator takedown needs a reason and notification, or only an audit record.
+- Approve the proposed table and column names, URL-validation rules and metadata
+  fields.
+- Decide the bulk-import transaction semantics (all-or-nothing versus per-item
+  result) and the batch-size cap.
+- The public Image Credits page is in scope (owner, 2026-12-08, U-17 resolved);
+  its exact content and route are still to be designed.

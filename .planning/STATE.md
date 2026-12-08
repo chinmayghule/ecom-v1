@@ -3,34 +3,36 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 1.1 context gathered
-last_updated: "2026-12-04T13:06:17.096Z"
-last_activity: 2026-12-04 -- Phase 01.1 planning complete
+stopped_at: Phase 1 complete; Phase 01.1 abandoned by owner decision; next work is Phase 2 planning
+last_updated: "2026-12-06T00:00:00.000Z"
+last_activity: 2026-12-06 -- Phase 01.1 abandoned by owner decision; plan files retained as historical records; next work is Phase 2 planning
 progress:
-  total_phases: 9
+  total_phases: 8
   completed_phases: 1
-  total_plans: 14
+  total_plans: 9
   completed_plans: 9
-  percent: 11
+  percent: 12
 ---
 
 # Project State
+
+> **Identity note (2026-12-08):** The confirmed target identity provider is Firebase Authentication, not Clerk. Clerk references below are historical Phase 1 records and forward-looking Phase 5/8 notes that are superseded. See `docs/architecture/README.md` and `docs/architecture/unresolved-decisions.md`.
 
 ## Project Reference
 
 See: .planning/PROJECT.md (updated 2026-11-16)
 
 **Core value:** A customer can buy a merchant's product through a safe, backend-enforced checkout (authoritative totals, validated inventory, deterministic mock payment with honest unknown-outcome handling), and the order is correctly visible and actionable to the right merchant — with ownership and authorization enforced server-side throughout.
-**Current focus:** Phase 1 — platform-foundation-identity
+**Current focus:** Phase 2 planning — Gallery, Stores & Catalogue (Backend)
 
 ## Current Position
 
-Phase: 01.1 (account-lifecycle-durable-provider-revocation-and-truthful-c) — NOT PLANNED
-Plan: 9 of 9
-Status: Ready to execute
-Last activity: 2026-12-04 -- Phase 01.1 planning complete
+Phase: Phase 1 complete; no active phase — next work is Phase 2 planning (Phase 01.1 abandoned by owner decision; plan files retained as historical records, not active or next work)
+Plan: Phase 1 — 9 of 9 complete; Phase 2 plans not yet created
+Status: Phase 1 complete; Phase 2 not planned
+Last activity: 2026-12-06 -- Phase 01.1 abandoned by owner decision; plan files retained as historical records; next work is Phase 2 planning
 
-Progress: [██████████] 100%
+Progress: [█░░░░░░░░░] 12%
 
 ## Performance Metrics
 
@@ -61,7 +63,7 @@ Progress: [██████████] 100%
 
 ### Roadmap Evolution
 
-- Phase 01.1 inserted after Phase 1: Account lifecycle: durable provider revocation and truthful closure states (URGENT)
+- Phase 01.1 inserted after Phase 1: Account lifecycle: durable provider revocation and truthful closure states (URGENT) — ABANDONED by owner decision 2026-12-06; excluded from active execution; its planning files are retained on disk as historical records only
 
 ### Decisions
 
@@ -122,6 +124,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-04T10:25:05.316Z
-Stopped at: Phase 1.1 context gathered
-Resume file: .planning/phases/01.1-account-lifecycle-durable-provider-revocation-and-truthful-c/01.1-CONTEXT.md
+Last session: 2026-12-06T00:00:00.000Z
+Stopped at: Phase 01.1 abandoned by owner decision; plan files retained as historical records; next work is Phase 2 planning
+Resume file: none — do not resume the abandoned Phase 01.1 plan; begin Phase 2 planning from .planning/ROADMAP.md

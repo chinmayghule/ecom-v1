@@ -13,14 +13,21 @@ sequenceDiagram
   A->>F: verifyIdToken
   F-->>A: uid and claims
   A->>D: Load identity by firebase_uid
-  alt first authenticated request
-    A->>D: Create identity only (no context)
+  alt identity exists
+    A-->>W: Root identity and active contexts
+  else identity not provisioned
+    A-->>W: No local identity
+    W->>A: Explicit provisioning request (owner-approved; fail-closed)
+    A->>F: Verify Firebase user exists (Admin SDK)
+    F-->>A: user exists
+    A->>D: Check pending-deletion record; create identity only (no context)
+    A-->>W: Root identity
   end
-  A-->>W: Root identity and active contexts
   alt no active context
     W->>A: Explicit onboarding: create account / start selling (display name)
     A-->>W: New context
   end
+  Note over W,A: A root identity may exist with no context and may still browse public pages. An orphan Firebase identity is not auto-deleted; an authenticated deletion path exists.
   alt customer only
     W->>U: Redirect to returnTo or storefront
   else merchant only
@@ -28,4 +35,4 @@ sequenceDiagram
   else both contexts
     W->>U: Storefront plus an explicit "Open merchant workspace" action in a new tab
   end
-  Note over W,F: Admin sign-in uses the separate admin Firebase project and the /admin console.
+  Note over W,F: Admin sign-in uses passwordless email-link on the same Firebase project with a separate admin user record and the /admin console.

@@ -1,5 +1,7 @@
 # Roadmap: ecom-v1 (Stage 1 — Complete Monolith)
 
+> **Identity note (2026-12-08):** The confirmed target identity provider is Firebase Authentication, not Clerk. Clerk references below are historical Phase 1 records and forward-looking Phase 5/8 notes that are superseded. See `docs/architecture/README.md` and `docs/architecture/unresolved-decisions.md`.
+
 ## Overview
 
 This roadmap delivers Stage 1 of the marketplace-lite e-commerce application: a complete transaction loop where customers discover and buy merchant products through a safe, backend-enforced checkout, merchants self-onboard and run their stores from an admin-curated image gallery, and platform admins hold minimum central oversight — with authorization, ownership and money handled server-side throughout. Phases follow the mandated subsystem sequence: **backend first** (Phases 1–4, ending in the OpenAPI contract freeze + generated client as the handoff gate), then **frontend** (Phases 5–6, built only against the frozen contract), then **integration/E2E** (Phase 7), then **deployment/release** (Phase 8). Stage 2 (Hardened Monolith) is a separate follow-on milestone and is out of scope here.
@@ -57,7 +59,9 @@ Notes:
 - Gallery seed data design starts here only as schema capacity; the gallery module itself is Phase 2. Phase 1 scope for this item is exactly one foundation table (`gallery_assets`) able to hold the later ~200 curated free-stock image records with source URL, name, category, tags, and a soft-deactivation marker (Plan 01-04), plus a scope statement in the journey contract (Plan 01-09). No gallery module, gallery API, admin gallery CRUD, ~200-image seed pipeline, merchant picker, or product-image behaviour is built in Phase 1.
 - Clerk-facing criteria are proven through the API integration harness and the documented Clerk configuration contract. Browser sign-up/sign-in/session-persistence/sign-out are **not** browser-verified in Phase 1 — the browser UI is Phase 5 — and are recorded as manual-only checks in `01-VALIDATION.md`.
 
-### Phase 01.1: Account lifecycle: durable provider revocation and truthful closure states (INSERTED)
+### Phase 01.1: Account lifecycle: durable provider revocation and truthful closure states (ABANDONED)
+
+**Status:** ABANDONED by owner decision 2026-12-06 — historical record only; excluded from the active execution sequence. Planning files are retained on disk as historical records; no plan below is to be executed.
 
 **Goal:** Harden the already-built, locked Phase-1 identity lifecycle so what the system claims matches what it actually does, with no re-opened owner decision, no invented lifecycle state, no invented legal retention, no new product capability, and no irreversible change. Two facets: (1) **durable provider revocation** — Clerk `users.deleteUser(sub)` revocation after/alongside the local commit is made durable via a no-new-dependency scheduled background sweep with automatic indefinite retry (increasing waits + jitter, capped max wait, no hard cap), fail-closed, truthfully recorded, idempotent + concurrency-safe, local keyed tombstone authoritative (provider failure never rolls back or restores); (2) **truthful closure states** — persisted `CLOSURE_REQUESTED`/`CLOSURE_ACCEPTED`→`ANONYMIZED` person + `CLOSURE_REQUESTED`→`CLOSED` store, anonymization only when no outstanding obligations; direct `ACTIVE->ANONYMIZED` no-obligation preserved + staged `CLOSURE_REQUESTED->CLOSURE_ACCEPTED->ANONYMIZED` with obligation re-check inside the same transaction + no early anonymization + no stranding, `OBLIGATIONS_RESOLVED` + `PROVIDER_REVOCATION_ATTEMPTED` truthful append-only events, no synthetic events, truthful `204/202/409/401` + repeat `401`, no unreachable repeat, owned stores closed, `CAPABILITY_REVOKED` only when removed. Plus (3) canonical **architecture records** (ADRs in `docs/architecture-records/`, no GSD↔docs duplication, codebase remapped) and (4) **`TOMBSTONE_SECRET` hardening** (committed-placeholder rejection + `NODE_ENV=production` + trimmed + no production-with-local-dev-defaults; CONCERNS + user instruction). Canonical Phase-1.1 decisions in `01.1-CONTEXT.md`; requirements TBD (not invented); no new requirement; no adjacent hardening; no reopen; no Phase-3 order wiring (only callable seam + `OBLIGATIONS_RESOLVED`).
 **Requirements**: TBD
@@ -65,17 +69,17 @@ Notes:
 **Plans:** 5 plans
 
 **Wave 1** *(parallel; no shared files)*
-- [ ] 01.1-01-PLAN.md — `TOMBSTONE_SECRET` hardening (trim; repo-placeholder denylist; `NODE_ENV=production`; compose/`.env.example`/CI/verify/test fixtures; `env.validation.spec.ts`) [CONCERNS + user instruction]
-- [ ] 01.1-02-PLAN.md — `checkpoint:decision`: surface locked conflicts C-1 raw `sub` durable retention vs no-raw; C-2/C-3 store `CLOSED`; no-new-dep sweep; no-raw-PII; not silently resolved
+- [ABANDONED] 01.1-01-PLAN.md — `TOMBSTONE_SECRET` hardening (trim; repo-placeholder denylist; `NODE_ENV=production`; compose/`.env.example`/CI/verify/test fixtures; `env.validation.spec.ts`) [CONCERNS + user instruction]
+- [ABANDONED] 01.1-02-PLAN.md — `checkpoint:decision`: surface locked conflicts C-1 raw `sub` durable retention vs no-raw; C-2/C-3 store `CLOSED`; no-new-dep sweep; no-raw-PII; not silently resolved
 
 **Wave 2** *(blocked on Wave 1 / checkpoint)*
-- [ ] 01.1-03-PLAN.md — truthful closure states + truthful append-only audit + obligation re-check inside tx + no early anonymization + owned stores closed + `CAPABILITY_REVOKED` gating + `OBLIGATIONS_RESOLVED` + `finalizeClosureIfUnblocked` seam + remove unreachable repeat + truthful `204/202/409/401` + repeat `401` + reconciled Swagger/DTO (D-CL/D-AU/D-FT; known bugs) `depends_on 01.1-02`
+- [ABANDONED] 01.1-03-PLAN.md — truthful closure states + truthful append-only audit + obligation re-check inside tx + no early anonymization + owned stores closed + `CAPABILITY_REVOKED` gating + `OBLIGATIONS_RESOLVED` + `finalizeClosureIfUnblocked` seam + remove unreachable repeat + truthful `204/202/409/401` + repeat `401` + reconciled Swagger/DTO (D-CL/D-AU/D-FT; known bugs) `depends_on 01.1-02`
 
 **Wave 3** *(blocked on Wave 1–2)*
-- [ ] 01.1-04-PLAN.md — durable provider revocation: no-new-dep scheduled shared sweep; indefinite capped-jitter retry; user-not-found retryable; sanitized `PROVIDER_REVOCATION_ATTEMPTED`+terminal events; `REVOKED` terminal; concurrency no-double; additive `0002` migration; drives closure finalization; `depends_on 01.1-02, 01.1-03`
+- [ABANDONED] 01.1-04-PLAN.md — durable provider revocation: no-new-dep scheduled shared sweep; indefinite capped-jitter retry; user-not-found retryable; sanitized `PROVIDER_REVOCATION_ATTEMPTED`+terminal events; `REVOKED` terminal; concurrency no-double; additive `0002` migration; drives closure finalization; `depends_on 01.1-02, 01.1-03`
 
 **Wave 4** *(blocked on Wave 3)*
-- [ ] 01.1-05-PLAN.md — canonical ADRs `docs/architecture-records/` + remap + no-duplication; truthful `account-deletion.md`/`clerk-integration.md`; correct stale `01-REVIEW` IN-01/IN-02/IN-03; `01.1-SOURCE-AUDIT.md` (D-AR + D-AU-05) `depends_on 01.1-03, 01.1-04`
+- [ABANDONED] 01.1-05-PLAN.md — canonical ADRs `docs/architecture-records/` + remap + no-duplication; truthful `account-deletion.md`/`clerk-integration.md`; correct stale `01-REVIEW` IN-01/IN-02/IN-03; `01.1-SOURCE-AUDIT.md` (D-AR + D-AU-05) `depends_on 01.1-03, 01.1-04`
 
 **Cross-cutting constraints:** no invented lifecycle state/event/requirement; no invented legal retention; no raw Clerk subject/email/PII in tombstone/audit/profile/logs; no provider raw message/secret; sanitized stable codes; append-only; fail-closed; local keyed tombstone authoritative; no provider webhook added; no reopen; no new capability; no irreversible change; no adjacent hardening; `TOMBSTONE_SECRET` immutable + hardened; **no new package**; additive non-breaking schema only; `@clerk/backend@3.29.0`; Prisma 7.10.1 + PostgreSQL 17; NestJS 12.5.0; Vitest 5.1.0; no `sleep`; nothing in-memory for correctness; nothing event-only; no synthetic events; no `[ASSUMED]`/`[SUS]`/`[SLOP]`. Locked conflicts C-1/C-2/C-3 surfaced (not silently resolved); C-4 `IN-02` deferred; C-5 `WWW-Authenticate` noted. Phase-3 order wiring deferred.
 

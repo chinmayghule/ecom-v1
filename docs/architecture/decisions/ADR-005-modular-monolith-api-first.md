@@ -25,8 +25,11 @@ provider; the application shape around them is proposed.
 - **Proposed:** Module boundaries inside the API mirror the domain:
   identity/accounts, merchants/stores, catalogue/gallery, inventory, cart,
   checkout, payments, orders/fulfilment, administration, jobs, audit.
-- **Proposed:** One deployable API process. Background work runs through the
-  in-process job dispatcher plus the durable `jobs` table (see
+- **Proposed:** One deployable API process. Background work runs as ordinary
+  internal services in that process, driven by the durable `jobs` table and a
+  cron-job.org wake-up request. There is no separate worker service, queue
+  plugin or architectural background module (see
+  [ADR-011](ADR-011-durable-postgres-job-queue.md) and
   [ADR-004](ADR-004-local-first-identity-deletion.md) for the deletion job).
 - **Proposed:** No microservices, no message broker, no Kubernetes.
 

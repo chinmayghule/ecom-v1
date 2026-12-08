@@ -23,7 +23,12 @@ Phase 1 implements those consumers.
   unfrozen `0.1.0` baseline at `/api/docs`; the Phase 4 generator and drift gate
   are not part of Phase 1.
 
-Clerk-facing configuration and the manual live-instance procedure live in
+**Historical Phase 1 evidence, not target requirements:** the Clerk bearer
+guard, immutable Clerk subject and Clerk configuration contract described in this
+document were delivered in Phase 1. The confirmed target identity provider is
+Firebase Authentication (ordinary users email/password; administrators
+passwordless email-link on the admin console). The Phase 1 Clerk-facing
+configuration and manual live-instance procedure live in
 [`docs/identity/clerk-integration.md`](../identity/clerk-integration.md); the
 deletion/closure contract lives in
 [`docs/identity/account-deletion.md`](../identity/account-deletion.md).
@@ -54,8 +59,10 @@ deletion/closure contract lives in
    keyed HMAC tombstone so a copied, still-valid token cannot re-provision the
    subject (AUTH-06).
 
-**Downstream owners:** the storefront, Clerk sign-in UI, session persistence,
-sign-out UI, catalogue browsing, product detail, cart, checkout, order
+**Downstream owners:** the storefront, the Firebase Authentication sign-in UI
+(email/password for ordinary users; passwordless email-link for administrators on
+the admin console), session persistence, sign-out UI, catalogue browsing, product
+detail, cart, checkout, order
 confirmation/history/details and cancellation are **Phase 5** presentation work,
 built only against the frozen contract. The cart/checkout/order backend rules
 themselves are **Phase 3**. The `GET`/`DELETE /users/me` contract used above is
@@ -115,8 +122,9 @@ in Phase 1.
 **Phase 1 scope is exactly one foundation table and nothing else.** Plan 01-04
 created a single `gallery_assets` table sized to hold the later ~200 curated
 free-stock image records, with columns for the source URL, name, category, tags
-and a soft-deactivation marker. That schema capacity is the full Phase 1
-deliverable for the gallery item.
+and a soft-deactivation marker (Phase 1 evidence; the confirmed target gallery
+model is delete-only, with no archive or soft-deactivate state). That schema
+capacity is the full Phase 1 deliverable for the gallery item.
 
 Everything else remains later work:
 
@@ -125,8 +133,10 @@ Everything else remains later work:
 - the merchant multi-image picker from the gallery, with no uploads and no
   arbitrary URLs, and the name/category/tags search/filter parity for that
   picker — **Phase 2** (backend) and **Phase 6** (dashboard UI);
-- customer-facing multi-image display and the graceful placeholder for a
-  soft-deactivated image — **Phase 5**.
+- customer-facing multi-image display, including the "no image found" fallback:
+  the gallery is delete-only (no archive or soft-deactivate state), so a deleted
+  gallery asset may leave a product reference unavailable and the frontend
+  renders the fallback instead of an image — **Phase 5**.
 
 **Not built in Phase 1:** no gallery endpoint, no seed script, no seed data, no
 product-image behaviour, no admin gallery screen and no merchant picker. There is
@@ -135,11 +145,13 @@ no gallery route in the Phase 1 OpenAPI baseline and no gallery runtime module.
 ## Phase 5 handoff
 
 Phase 5 consumes the frozen contract from Phase 4 (not this unfrozen baseline)
-and owns the browser Clerk UI: sign-up/sign-in with the required display name,
-session persistence across browser sessions, and sign-out. These browser
-journeys are explicitly **not** verified in Phase 1 — Phase 1 proves the API
-token/claims contract and the documented configuration only. They are recorded
+and owns the browser Firebase Authentication UI: ordinary users sign up/sign in
+with email/password and the required display name, administrators use
+passwordless email-link sign-in on the admin console, plus session persistence
+across browser sessions and sign-out. These browser journeys are explicitly
+**not** verified in Phase 1 — Phase 1 proves the API token/claims contract and
+the documented configuration only. They are recorded
 as manual/Phase 5 checks in
 [`.planning/phases/01-platform-foundation-identity/01-VALIDATION.md`](../../.planning/phases/01-platform-foundation-identity/01-VALIDATION.md).
-The live Clerk instance configuration check stays a manual owner action in every
-backend phase.
+The live Firebase Authentication project configuration check stays a manual
+owner action in every backend phase.

@@ -9,12 +9,14 @@
 
 ### Identity & Accounts
 
-- [x] **AUTH-01**: Visitor can register through Clerk with email and a required display name
+> **Target provider note (2026-12-08):** these requirements are stated against the **Firebase Authentication** target. The Phase 1 implementation used **Clerk**; the `[x]` marks are historical evidence of that Clerk delivery, **not** proof that Firebase is delivered. Firebase delivery is pending.
+
+- [x] **AUTH-01**: Visitor can register through Firebase Authentication with email and a required display name; email verification is required before protected account usage (public browsing remains available)
 - [x] **AUTH-02**: User can sign in and remain signed in across browser sessions
 - [x] **AUTH-03**: User can sign out from the application
-- [x] **AUTH-04**: First sign-in provisions a local application user from the verified Clerk identity (no webhooks)
-- [x] **AUTH-05**: A verified Clerk email matching the admin env-configured list grants the platform-admin role on first sign-in
-- [x] **AUTH-06**: User can delete their account; personal profile data is anonymized while order records are retained with an anonymized buyer reference
+- [x] **AUTH-04**: Explicit, fail-closed provisioning creates a local application identity from a verified Firebase identity (no automatic provisioning on `GET /me`, no webhooks)
+- [x] **AUTH-05**: Administrator identity is a separate Firebase user record authorized by a local `AdminAccount` (no email allowlist, no custom-claims authority)
+- [x] **AUTH-06**: User can delete their account; personal profile data is anonymized while order records are retained with an anonymized buyer reference, using the pending-deletion model (local access denied first, provider cleanup afterwards)
 
 ### Storefront & Catalogue
 
@@ -56,12 +58,12 @@
 
 - [ ] **GALL-01**: Admin can add gallery images by submitting validated external free-stock-image URLs with name, category and tags
 - [ ] **GALL-02**: Admin can edit gallery image metadata (name, category, tags, URL)
-- [ ] **GALL-03**: Admin can delete a gallery image — deletion soft-deactivates it (hidden from the picker, record retained)
+- [ ] **GALL-03**: Admin can delete a gallery image — deletion removes the record (no archive or soft-deactivation); existing product references may become unavailable
 - [ ] **GALL-04**: Admin can view and filter the gallery by category, tags and name from the admin dashboard
 - [ ] **GALL-05**: The gallery is seeded with ~200 curated free stock image URLs covering common product types (e.g. shirts, trousers, skirts, smartphones)
 - [ ] **GALL-06**: Merchant picks product images from the admin-curated gallery (filtered by category/tags/name); only gallery URLs are allowed — no merchant uploads or arbitrary external URLs
 - [ ] **GALL-07**: Merchant can select multiple gallery images per product; customers see all of them on the product page
-- [ ] **GALL-08**: Products referencing a deactivated gallery image render gracefully (placeholder for that image) without breaking product pages, carts or orders
+- [ ] **GALL-08**: Products referencing a deleted gallery image render a "no image found" fallback without breaking product pages, carts or orders; deletion is not blocked by product references and there is no automatic reassignment
 
 ### Merchant
 
@@ -95,9 +97,15 @@
 - [ ] **OPS-08**: A Starlight documentation site covers setup, architecture, API behaviour and key decisions
 - [ ] **OPS-09**: The mock payment path is clearly labelled as simulation, never collects/stores/logs real card data, and never presents simulated outcomes as real processing
 
+## In-App Notifications (Stage 1 architecture requirement, owner 2026-12-08)
+
+In-app notifications for **Customers, Merchants and Admins** are now in Stage 1 scope. They are **in-app only**: no email, SMS, push or third-party messaging provider (Firebase authentication emails such as address verification and admin email-link sign-in are the sole exception). Expected behaviour includes unread/read state, notification history, deep links to the relevant resource, deduplication, and delivery to the correct recipients.
+
+**No v1 requirement ID is assigned yet.** This section records the scope decision without minting IDs or renumbering the existing 61 v1 requirements. The deferred `NOTF-*` items below remain v2 and concern email/push/preferences only.
+
 ## v2 Requirements
 
-Deferred to a future release. Tracked but not in the current roadmap.
+Deferred to a future release. Tracked but not in the current roadmap. The Notifications items here are **email/push/preferences only**; in-app notifications are now in Stage 1 (see above).
 
 ### Notifications
 
@@ -120,13 +128,21 @@ Deferred to a future release. Tracked but not in the current roadmap.
 | Manual merchant approval queue | Onboarding is self-service by owner decision |
 | Product reviews & ratings | **Deferred to a later stage/milestone — will eventually be mandatory** (owner decision 2026-11-16); trust signals need transaction volume the Stage 1 demo lacks |
 | Merchant-uploaded images / arbitrary external product URLs | Images come only from the admin-curated gallery (owner decision 2026-11-16); uploads excluded from Stage 1 |
-| Transactional email notifications | Deferred to v2 (owner decision 2026-11-16); avoids new external dependency, keeps zero-spend simple |
+| Transactional email notifications | Deferred to v2 (owner decision 2026-11-16); **excludes in-app notifications**, which are in Stage 1 (owner 2026-12-08); avoids a new external dependency, keeps zero-spend simple |
+| Backups, offsite storage, retention policies and disaster recovery | Explicitly out of scope (owner 2026-12-08): zero-spend portfolio project with no production data; **data loss is an accepted risk**. Neon's 6 h PITR plus one manual snapshot are the only residual protection; production strategies are informational guidance only |
 | Storybook | Deferred; not a Stage 1 requirement |
 | Microservices, message brokers, Kubernetes, extra deployment layers | Practical monolith first; only with a justified optional-stage objective (Stages 3–5) |
 | Enterprise admin / moderation / trust-and-safety platform | Minimum admin capability only, per master document |
 | Better Stack hosted observability | Conditional: only if a verified zero-spend cap is possible; otherwise local Pino observability satisfies the requirement |
 | Mobile client | Stage 4 (optional), not this milestone |
 | Stage 2 load testing / hardening | Separate follow-on milestone; measured on the working Stage 1 system |
+
+## Architecture Baseline Notes (owner 2026-12-08)
+
+- **API URL versioning:** the public REST contract is versioned in the URL, starting at `/api/v1/`; the major path segment is the API version and is independent of the backend SemVer.
+- **Component versioning:** backend (`apps/api`) and frontend (`apps/web`) are versioned independently with SemVer; the database version is the Prisma migration head; project releases are annotated Git tags with no root version counter.
+- **Checkout endpoint:** `POST /api/v1/checkout` takes `storeId` and an idempotency key; Customer identity comes only from the verified session, and one DB-backed, expiring placement lease per Customer is enforced across Stores.
+- **Gallery deletion:** gallery entries are deleted, not archived; a deleted URL may leave product references unavailable, the frontend shows a "no image found" fallback, there is no automatic reassignment and deletion is not blocked by product references.
 
 ## Traceability
 
@@ -203,6 +219,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 - Mapped to phases: 61 ✓
 - Unmapped: 0 ✓
 
+**Note (2026-12-08):** the AUTH-01..06 rows record Phase 1 Clerk delivery; the Firebase target stated in the Identity & Accounts section is not yet delivered, so those "Complete" statuses are historical and not a Firebase conformity claim. GALL-03 and GALL-08 keep their existing phase mappings and remain Pending. The in-app notification scope has no v1 requirement ID and therefore no traceability row; it will be mapped when IDs are assigned. The v1 requirement count is unchanged at 61.
+
 ---
 *Requirements defined: 2026-11-16*
-*Last updated: 2026-11-16 — traceability populated after roadmap creation (8 phases; Stage 1 scope; gaps resolved with owner)*
+*Last updated: 2026-12-08 — reconciled with the owner-approved architecture baseline (Firebase target, gallery deletion, in-app notifications, checkout placement lease, versioning); v1 requirement count unchanged at 61*

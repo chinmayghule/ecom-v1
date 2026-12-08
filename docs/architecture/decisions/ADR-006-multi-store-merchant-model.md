@@ -16,8 +16,9 @@ The owner has confirmed that a Merchant Account may own multiple Stores
 
 - **Confirmed:** A `MerchantAccount` owns **many** `Store` rows.
 - **Confirmed:** A Store is `ACTIVE`, `PAUSED` or `CLOSED`; `CLOSED` is
-  irreversible. A Merchant Account cannot close while an `ACTIVE` Store or an
-  outstanding seller obligation exists.
+  irreversible. A Merchant Account cannot close until every Store is `CLOSED`
+  and no outstanding seller obligation exists (see
+  [ADR-007](ADR-007-store-lifecycle-closure.md)).
 - **Confirmed:** Store-scoped authorization is by ownership through the
   Merchant Account. Every merchant-owned query is filtered by
   `merchant_account_id`; a foreign resource is a non-disclosing 404.
@@ -26,9 +27,10 @@ The owner has confirmed that a Merchant Account may own multiple Stores
   requirement demands it.
 - **Proposed:** One merchant workspace with a **store switcher**, and
   per-store dashboards and order views.
-- **Proposed:** An order may contain items from multiple Stores; each Store gets
-  an `order_store_fulfilment` row and a merchant sees only its own items and
-  fulfilment (see `docs/architecture/README.md`).
+- **Confirmed:** Shopping is per Store: one persistent cart per Customer Account
+  per Store, and each checkout creates one independent Order for that Store.
+  There is no combined multi-Store checkout and no cross-merchant order
+  splitting (see [ADR-009](ADR-009-cart-no-reservation-atomic-stock.md)).
 
 ## Alternatives considered
 
@@ -44,15 +46,15 @@ The owner has confirmed that a Merchant Account may own multiple Stores
 - The schema adds a Merchant Account layer and moves ownership from
   `Store.ownerUserId` to `Store.merchantAccountId`; a migration concern for the
   audit, not done here.
-- Multi-store order splitting adds fulfilment rows and merchant-scoped filtering;
-  it is more complex than a single-store order but is required by the confirmed
-  model.
+- Per-store carts and orders keep each Store's payment and fulfilment lifecycle
+  independent; the cost is that a customer shopping across Stores checks out
+  once per Store and pays shipping per Store order.
 - The store switcher is a UI concern; authorization stays server-side and
   per-store.
 - Requirement text (`MERC-01`, `MERC-02`) should be updated to multi-store
   wording after owner approval; it is currently stale, not wrong in intent.
-- Current Phase 1 has one `Order.storeId`; the target order model is multi-store
-  (discrepancy D7).
+- Current Phase 1 has one `Order.storeId`; the target also keeps one Store per
+  order, but adds per-Store carts and a Merchant Account layer (discrepancy D7).
 
 ## Evidence
 

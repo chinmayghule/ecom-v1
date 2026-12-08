@@ -30,11 +30,11 @@ merchant context, and vice versa.
   another context remains. Closing the **final** context deletes the root
   Firebase identity (see [ADR-004](ADR-004-local-first-identity-deletion.md)).
 - **Confirmed:** Administrators are a separate category with no `Identity` link
-  (see [ADR-002](ADR-002-separate-admin-firebase-project.md)).
+  (see [ADR-002](ADR-002-admin-identity-isolation.md)).
 - **Proposed:** Account context type is `CUSTOMER` or `MERCHANT`; lifecycle
   status is `ACTIVE` or `CLOSED`, with closure preconditions per
-  `docs/architecture/README.md` (customer: no outstanding orders; merchant: no
-  `ACTIVE` Store and no outstanding seller obligations).
+  `docs/architecture/README.md` (customer: no outstanding orders; merchant: every
+  Store `CLOSED` and no outstanding seller obligations).
 
 ## Alternatives considered
 

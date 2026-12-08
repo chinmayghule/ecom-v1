@@ -3,6 +3,8 @@ flowchart LR
     SF[Storefront routes]
     MW[Merchant workspace]
     AD[Admin console]
+    INBOX[Notifications / inbox surface]
+    ABP[Admin background processes]
     FBC[Firebase client SDKs]
     GC[Generated OpenAPI client]
   end
@@ -15,24 +17,30 @@ flowchart LR
     INV[Inventory]
     CART[Cart]
     CHK[Checkout]
+    CPL[Checkout placement lease]
     PAY[Payments and mock adapter]
     ORD[Orders and fulfilment]
     ADM[Administration]
-    JOB[Job dispatcher]
+    NOT[Notification service]
+    JOB[Job processing service]
     AUD[Audit]
     OAS[OpenAPI assembler]
   end
 
   DB[(Neon PostgreSQL)]
-  FB[Firebase ordinary]
-  FBA[Firebase admin]
-  SCH[Neon Function + schedule trigger]
+  FB[Firebase Authentication]
+  CRON[cron-job.org]
 
   SF --> GC
   MW --> GC
   AD --> GC
+  AD --> ABP
+  SF --> INBOX
+  MW --> INBOX
+  AD --> INBOX
+  INBOX --> GC
+  ABP --> GC
   FBC --> FB
-  FBC --> FBA
   GC --> G
   G --> ID
   G --> MS
@@ -46,15 +54,16 @@ flowchart LR
   CAT --> DB
   INV --> DB
   CART --> DB
+  CHK --> CPL
   CHK --> PAY
   CHK --> INV
   CHK --> ORD
   PAY --> DB
   ORD --> DB
   ADM --> DB
+  NOT --> DB
   JOB --> DB
   AUD --> DB
-  OAS --> Api
-  SCH -->|invoke, then HMAC tick| JOB
+  CRON -->|authenticated HTTPS POST, secret header| JOB
   ID -->|verify / Admin SDK| FB
-  ADM -->|verify / Admin SDK| FBA
+  ADM -->|verify / Admin SDK| FB

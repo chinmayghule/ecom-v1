@@ -2,7 +2,7 @@ stateDiagram-v2
   [*] --> ACTIVE
   ACTIVE --> PAUSED : merchant pauses
   PAUSED --> ACTIVE : merchant reactivates
-  ACTIVE --> CLOSED : merchant closes (irreversible)
-  PAUSED --> CLOSED : merchant closes (irreversible)
+  PAUSED --> CLOSED : verified closure (multi-step: re-authentication + exact Store name + consequence checkboxes)
   CLOSED --> [*]
-  note right of CLOSED : Stops new sales. Store, products and orders are retained. Merchant account closure requires no ACTIVE store (PAUSED or CLOSED) and no outstanding seller obligations.
+  note right of PAUSED : Accepts no new orders. Existing obligations remain resolvable while paused.
+  note right of CLOSED : Stops new sales. Store, products and orders are retained. A store cannot close while obligations remain. CLOSED is irreversible. Closure requires explicit verification, not a single click (the exact mechanism is not yet chosen). Merchant account closure requires every store CLOSED.
