@@ -3,19 +3,22 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { UnauthorizedException, type INestApplication } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../app.module';
 import {
-  CLERK_TOKEN_VERIFIER,
+  FIREBASE_TOKEN_VERIFIER,
   IDENTITY_RESOLVER,
-  type ApplicationCapability,
   type AuthenticatedUser,
-  type VerifiedClerkIdentity,
+  type VerifiedFirebaseIdentity,
 } from '../common/auth/auth.types';
-import { ClerkAuthGuard } from '../common/auth/clerk-auth.guard';
+import { FirebaseAuthGuard } from '../common/auth/firebase-auth.guard';
+import {
+  createFakeFirebaseVerifier,
+  validIdentity,
+} from '../test/fixtures/firebase-verifier.fixture';
 import { CapabilityGuard } from '../common/authorization/capability.guard';
 import { PrismaService } from '../common/database/prisma.service';
 import { ApiExceptionFilter } from '../common/errors/api-exception.filter';
@@ -29,17 +32,15 @@ import { PrivateResourceFixtureModule } from '../test/fixtures/private-resource.
  */
 const PROFILE_USER: AuthenticatedUser = Object.freeze({
   id: '11111111-1111-4111-8111-111111111111',
-  clerkUserId: 'sub_SHOULD_NOT_BE_RETURNED',
-  firebaseUid: 'sub_SHOULD_NOT_BE_RETURNED',
+  firebaseUid: 'uid_SHOULD_NOT_BE_RETURNED',
   email: 'me@example.test',
   displayName: 'Me',
   capabilities: Object.freeze(['CUSTOMER', 'ADMIN'] as const),
 });
 
-const VERIFIED: VerifiedClerkIdentity = Object.freeze({
-  clerkUserId: PROFILE_USER.firebaseUid,
+const VERIFIED: VerifiedFirebaseIdentity = Object.freeze({
+  firebaseUid: PROFILE_USER.firebaseUid,
   email: PROFILE_USER.email ?? '',
-  displayName: PROFILE_USER.displayName ?? '',
   emailVerified: true,
 });
 
@@ -54,15 +55,38 @@ function prismaStub(): PrismaService {
 describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
   let app: INestApplication;
 
+  let resolverUser: AuthenticatedUser | null = PROFILE_USER;
+
   beforeEach(async () => {
-    const verifier = { verify: vi.fn(async (): Promise<VerifiedClerkIdentity> => VERIFIED) };
+    resolverUser = PROFILE_USER;
+    const verifier = createFakeFirebaseVerifier({
+      tokens: {
+        'valid.token': { kind: 'valid', identity: VERIFIED },
+        'unverified.token': {
+          kind: 'valid',
+          identity: validIdentity({
+            firebaseUid: VERIFIED.firebaseUid,
+            email: VERIFIED.email,
+            emailVerified: false,
+          }),
+        },
+      },
+      users: {
+        [VERIFIED.firebaseUid]: {
+          uid: VERIFIED.firebaseUid,
+          email: VERIFIED.email ?? undefined,
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
     const resolver = {
-      resolveVerifiedIdentity: vi.fn(async () => ({ user: PROFILE_USER, created: false })),
+      resolveVerifiedIdentity: vi.fn(async () => ({ user: resolverUser, created: false })),
     };
     const moduleRef: TestingModule = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(prismaStub())
-      .overrideProvider(CLERK_TOKEN_VERIFIER)
+      .overrideProvider(FIREBASE_TOKEN_VERIFIER)
       .useValue(verifier)
       .overrideProvider(IDENTITY_RESOLVER)
       .useValue(resolver)
@@ -71,7 +95,7 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(new ApiValidationPipe());
     app.useGlobalFilters(new ApiExceptionFilter({ error: (): void => undefined }));
-    app.useGlobalGuards(moduleRef.get(ClerkAuthGuard), moduleRef.get(CapabilityGuard));
+    app.useGlobalGuards(moduleRef.get(FirebaseAuthGuard), moduleRef.get(CapabilityGuard));
     await app.init();
   });
 
@@ -101,10 +125,7 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
 
     expect(JSON.stringify(response.body)).not.toContain(PROFILE_USER.firebaseUid);
     for (const forbidden of [
-      'clerkUserId',
       'firebaseUid',
-      'clerk_subject',
-      'tombstone',
       'lifecycleStatus',
       'provider',
       'createdAt',
@@ -123,12 +144,45 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
     expect(document.paths?.['/users/me']?.get).toBeDefined();
     expect(document.info.version).toBe(OPENAPI_VERSION);
     const serialized = JSON.stringify(document);
-    expect(serialized).not.toContain(PROFILE_USER.clerkUserId);
+    expect(serialized).not.toContain(PROFILE_USER.firebaseUid);
     expect(serialized).not.toContain('sk_test');
   });
 
   it('denies an unauthenticated profile request', async () => {
     await request(app.getHttpServer()).get('/users/me').expect(401);
+  });
+
+  it('returns 403 provisioning_required for a verified-but-unprovisioned identity', async () => {
+    resolverUser = null;
+    const response = await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer valid.token')
+      .expect(403);
+    expect(response.body.code).toBe('provisioning_required');
+  });
+
+  it('returns 403 email_not_verified before provisioning_required for an unverified email', async () => {
+    resolverUser = null;
+    const response = await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer unverified.token')
+      .expect(403);
+    expect(response.body.code).toBe('email_not_verified');
+  });
+
+  it('returns 401 for a DELETION_PENDING user before any email/provisioning branch', async () => {
+    resolverUser = Object.freeze({ ...PROFILE_USER, lifecycleStatus: 'DELETION_PENDING' });
+    await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer unverified.token')
+      .expect(401);
+  });
+
+  it('returns 401 for an invalid token', async () => {
+    await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer invalid.token')
+      .expect(401);
   });
 });
 
@@ -207,6 +261,9 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     'owner-token': 'sub-owner',
     'other-token': 'sub-other',
     'admin-token': 'sub-admin',
+    'ghost-token': 'uid-ghost',
+    'unverified-token': 'uid-unverified',
+    'pending-token': 'sub-pending',
   });
 
   beforeAll(async () => {
@@ -289,6 +346,15 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     ownerId = owner.id;
     otherId = other.id;
     adminId = admin.id;
+    await prisma.user.create({
+      data: {
+        firebaseUid: 'sub-pending',
+        email: null,
+        displayName: null,
+        lifecycleStatus: 'DELETION_PENDING',
+      },
+      select: { id: true },
+    });
 
     const store = await prisma.store.create({
       data: { ownerUserId: ownerId, name: 'Owner Store' },
@@ -300,46 +366,27 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     });
     orderId = order.id;
 
-    const verifier = {
-      verify: vi.fn(async (token: string): Promise<VerifiedClerkIdentity> => {
-        const clerkUserId = TOKEN_SUBJECTS[token];
-        if (clerkUserId === undefined) {
-          throw new UnauthorizedException('Authentication is required.');
-        }
-        return {
-          clerkUserId,
-          email: `${clerkUserId}@example.test`,
-          displayName: clerkUserId,
-          emailVerified: true,
-        };
-      }),
-    };
-    const resolver = {
-      resolveVerifiedIdentity: vi.fn(async ({ identity }: { identity: VerifiedClerkIdentity }) => {
-        const row = await prisma.user.findUnique({
-          where: { firebaseUid: identity.clerkUserId },
-          select: {
-            id: true,
-            firebaseUid: true,
-            email: true,
-            displayName: true,
-            capabilities: { select: { capability: true } },
+    const verifier = createFakeFirebaseVerifier({
+      tokens: Object.fromEntries(
+        Object.entries(TOKEN_SUBJECTS).map(([token, uid]) => [
+          token,
+          {
+            kind: 'valid' as const,
+            identity: validIdentity({
+              firebaseUid: uid,
+              email: `${uid}@example.test`,
+              emailVerified: token !== 'unverified-token',
+            }),
           },
-        });
-        if (row === null) throw new UnauthorizedException('Authentication is required.');
-        const user: AuthenticatedUser = Object.freeze({
-          id: row.id,
-          clerkUserId: row.firebaseUid ?? '',
-          firebaseUid: row.firebaseUid ?? '',
-          email: row.email,
-          displayName: row.displayName,
-          capabilities: Object.freeze(
-            row.capabilities.map((entry) => entry.capability as ApplicationCapability),
-          ),
-        });
-        return { user, created: false };
-      }),
-    };
+        ]),
+      ),
+      users: Object.fromEntries(
+        Object.values(TOKEN_SUBJECTS).map((uid) => [
+          uid,
+          { uid, email: `${uid}@example.test`, emailVerified: true, disabled: false },
+        ]),
+      ),
+    });
 
     // The test owns the real client's lifecycle. Give each Nest app a proxy
     // with no-op hooks so app.close() cannot end the shared pool; the model
@@ -349,6 +396,9 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
       onModuleDestroy: async (): Promise<void> => undefined,
       $queryRaw: prisma.$queryRaw.bind(prisma),
       user: prisma.user,
+      userCapability: prisma.userCapability,
+      adminAccount: prisma.adminAccount,
+      pendingDeletion: prisma.pendingDeletion,
       order: prisma.order,
       store: prisma.store,
     } as unknown as PrismaService;
@@ -358,16 +408,14 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     })
       .overrideProvider(PrismaService)
       .useValue(prismaForApp)
-      .overrideProvider(CLERK_TOKEN_VERIFIER)
+      .overrideProvider(FIREBASE_TOKEN_VERIFIER)
       .useValue(verifier)
-      .overrideProvider(IDENTITY_RESOLVER)
-      .useValue(resolver)
       .compile();
 
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(new ApiValidationPipe());
     app.useGlobalFilters(new ApiExceptionFilter({ error: (): void => undefined }));
-    app.useGlobalGuards(moduleRef.get(ClerkAuthGuard), moduleRef.get(CapabilityGuard));
+    app.useGlobalGuards(moduleRef.get(FirebaseAuthGuard), moduleRef.get(CapabilityGuard));
     await app.init();
   });
 
@@ -384,6 +432,32 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     await request(app!.getHttpServer())
       .get(`/private/orders/${orderId}`)
       .set('Authorization', 'Bearer invalid.token')
+      .expect(401);
+  });
+
+  it('GET /users/me never creates a row for a verified-unprovisioned identity (403 provisioning_required)', async () => {
+    const before = await prisma.user.count();
+    const response = await request(app!.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer ghost-token')
+      .expect(403);
+    expect(response.body.code).toBe('provisioning_required');
+    expect(await prisma.user.count()).toBe(before);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-ghost' } })).toBe(0);
+  });
+
+  it('returns 403 email_not_verified for an unverified-email token on a protected route', async () => {
+    const response = await request(app!.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer unverified-token')
+      .expect(403);
+    expect(response.body.code).toBe('email_not_verified');
+  });
+
+  it('returns 401 for a DELETION_PENDING user stale token', async () => {
+    await request(app!.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer pending-token')
       .expect(401);
   });
 
