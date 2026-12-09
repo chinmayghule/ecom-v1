@@ -1,208 +1,178 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AuthenticatedUser } from '../common/auth/auth.types';
+import {
+  FirebaseAuthInvalidError,
+  FirebaseAuthUnavailableError,
+  type FirebaseTokenVerifier,
+} from '../common/auth/auth.types';
 import { AccountLifecycleService } from './account-lifecycle.service';
-import type { ProviderRevocation } from './account-lifecycle.types';
-import { subjectDigestFor } from './identity.repository';
+import type { ProviderAccountDeletion } from './account-lifecycle.types';
 
 /**
- * Unit coverage for the owner-selected local lifecycle orchestration.
- *
- * The repository/provider are mocked here; the real-database transaction,
- * unique tombstone and retained-record proofs live in account-lifecycle.e2e-spec.ts.
+ * Unit coverage for local-first deletion orchestration (Plan 01.2-05, D-13):
+ * checkRevoked + getUser at the service entry BEFORE any transaction, the
+ * local DELETION_PENDING commit before any provider call, exactly one sync
+ * provider attempt, 204 on success/user-not-found, 202 + durable pending row
+ * bookkeeping on failure (never a rollback). Real-PostgreSQL transaction and
+ * HTTP proofs live in account-lifecycle.e2e-spec.ts.
  */
 
-const SECRET = 'test-tombstone-hmac-secret';
-
-function makeUser(overrides: Partial<AuthenticatedUser> = {}): AuthenticatedUser {
-  return Object.freeze({
-    id: 'user-1',
-    clerkUserId: 'sub_alice',
-    firebaseUid: 'sub_alice',
-    email: 'alice@example.test',
-    displayName: 'Alice',
-    capabilities: Object.freeze(['CUSTOMER', 'MERCHANT', 'ADMIN'] as const),
-    ...overrides,
-  }) as AuthenticatedUser;
-}
+const UID = 'uid-alice-must-not-leak';
 
 interface RepositoryStub {
-  currentStatus: ReturnType<typeof vi.fn>;
-  hasOutstandingObligations: ReturnType<typeof vi.fn>;
-  acceptClosure: ReturnType<typeof vi.fn>;
-  finalizeAnonymization: ReturnType<typeof vi.fn>;
-  tombstoneFor: ReturnType<typeof vi.fn>;
+  beginDeletion: ReturnType<typeof vi.fn>;
+  finalizeDeletion: ReturnType<typeof vi.fn>;
+  recordDeletionFailure: ReturnType<typeof vi.fn>;
 }
 
-function repositoryStub(obligations = false, status = 'ACTIVE'): RepositoryStub {
+function repositoryStub(userId = 'user-1'): RepositoryStub {
   return {
-    currentStatus: vi.fn(async () => status),
-    hasOutstandingObligations: vi.fn(async () => obligations),
-    acceptClosure: vi.fn(async () => true),
-    finalizeAnonymization: vi.fn(async () => undefined),
-    tombstoneFor: vi.fn(async () => ({ providerRevocationOutcome: 'REVOKED' })),
+    beginDeletion: vi.fn(async () => ({ userId })),
+    finalizeDeletion: vi.fn(async () => undefined),
+    recordDeletionFailure: vi.fn(async () => undefined),
   };
 }
 
-function revokerStub(outcome: 'REVOKED' | 'FAILED' = 'REVOKED'): ProviderRevocation {
-  return { revoke: vi.fn(async () => ({ outcome, attempts: 1, errorCode: null })) } as ProviderRevocation;
+function deleterStub(status: 'DELETED' | 'USER_NOT_FOUND' | 'FAILED' = 'DELETED') {
+  return {
+    deleteProviderUser: vi.fn(async () => ({
+      status,
+      errorCode: status === 'FAILED' ? 'auth/internal-error' : null,
+    })),
+  } as unknown as ProviderAccountDeletion & {
+    deleteProviderUser: ReturnType<typeof vi.fn>;
+  };
 }
 
-function serviceWith(repo: RepositoryStub, revoker: ProviderRevocation = revokerStub()): AccountLifecycleService {
-  return new AccountLifecycleService(
-    repo as never,
-    revoker,
-    { tombstoneSecret: SECRET },
-  );
+function verifierStub(
+  overrides: Partial<FirebaseTokenVerifier> = {},
+): FirebaseTokenVerifier & { verifyIdToken: ReturnType<typeof vi.fn>; getUser: ReturnType<typeof vi.fn> } {
+  return {
+    verifyIdToken: vi.fn(async () => ({
+      firebaseUid: UID,
+      email: 'alice@example.test',
+      emailVerified: true,
+    })),
+    getUser: vi.fn(async () => ({
+      uid: UID,
+      email: 'alice@example.test',
+      emailVerified: true,
+      disabled: false,
+    })),
+    deleteUser: vi.fn(async () => undefined),
+    revokeRefreshTokens: vi.fn(async () => undefined),
+    ...overrides,
+  } as never;
 }
 
-describe('AccountLifecycleService — owner-selected local lifecycle', () => {
+function serviceWith(repo: RepositoryStub, deleter = deleterStub()): AccountLifecycleService {
+  return new AccountLifecycleService(repo as never, deleter as never);
+}
+
+describe('AccountLifecycleService — local-first deletion (D-13)', () => {
   let repo: RepositoryStub;
 
   beforeEach(() => {
     repo = repositoryStub();
   });
 
-  it('anonymizes an eligible user with a keyed tombstone digest, never the raw Clerk subject', async () => {
-    const service = serviceWith(repo);
-    const user = makeUser();
+  it('denies locally first, then one sync attempt; success finalizes to ANONYMIZED (204 path)', async () => {
+    const deleter = deleterStub('DELETED');
+    const verifier = verifierStub();
+    const service = serviceWith(repo, deleter);
 
-    const result = await service.deleteAccount(user);
-
-    expect(result).toEqual({ code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' });
-    expect(repo.finalizeAnonymization).toHaveBeenCalledTimes(1);
-    const input = repo.finalizeAnonymization.mock.calls[0]?.[0] as {
-      userId: string;
-      subjectDigest: string;
-    };
-    expect(input.userId).toBe(user.id);
-    expect(input.subjectDigest).toBe(subjectDigestFor(user.firebaseUid, SECRET));
-    expect(input.subjectDigest).not.toContain(user.firebaseUid);
-    // The raw Clerk subject is never handed to the persistence boundary.
-    expect(input).not.toHaveProperty('clerkSubject');
-    expect(repo.acceptClosure).not.toHaveBeenCalled();
-  });
-
-  it('follows the staged-closure state sequence and cannot finalize early when obligations remain', async () => {
-    repo = repositoryStub(true, 'ACTIVE');
-    const service = serviceWith(repo);
-
-    const result = await service.deleteAccount(makeUser());
-
-    expect(result).toEqual({ code: 'CLOSURE_ACCEPTED', lifecycleStatus: 'CLOSURE_ACCEPTED' });
-    expect(repo.acceptClosure).toHaveBeenCalledTimes(1);
-    expect(repo.acceptClosure).toHaveBeenCalledWith('user-1');
-    expect(repo.finalizeAnonymization).not.toHaveBeenCalled();
-  });
-
-  it('finalizes instead of reporting closure when obligations resolved inside the atomic check', async () => {
-    repo.hasOutstandingObligations.mockResolvedValueOnce(true);
-    repo.acceptClosure.mockResolvedValueOnce(false);
-    const service = serviceWith(repo);
-
-    const result = await service.deleteAccount(makeUser());
+    const result = await service.deleteAccount({ token: 'token-1' }, verifier);
 
     expect(result).toEqual({ code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' });
-    expect(repo.acceptClosure).toHaveBeenCalledWith('user-1');
-    expect(repo.finalizeAnonymization).toHaveBeenCalledTimes(1);
+    // checkRevoked + existence happen at the service entry, before any tx.
+    expect(verifier.verifyIdToken).toHaveBeenCalledWith('token-1', { checkRevoked: true });
+    expect(verifier.getUser).toHaveBeenCalledWith(UID);
+    expect(repo.beginDeletion).toHaveBeenCalledWith(UID);
+    // The local commit strictly precedes the provider call.
+    const beginOrder = repo.beginDeletion.mock.invocationCallOrder[0]!;
+    const deleteOrder = (deleter.deleteProviderUser as ReturnType<typeof vi.fn>).mock
+      .invocationCallOrder[0]!;
+    expect(beginOrder).toBeLessThan(deleteOrder);
+    expect(repo.finalizeDeletion).toHaveBeenCalledWith('user-1');
+    expect(repo.recordDeletionFailure).not.toHaveBeenCalled();
   });
 
-  it('removes the admin capability only for the requesting user and never touches another user', async () => {
-    const service = serviceWith(repo);
-    const otherUser = makeUser({ id: 'user-2', clerkUserId: 'sub_bob', firebaseUid: 'sub_bob' });
+  it('treats provider user-not-found as success and finalizes identically', async () => {
+    const service = serviceWith(repo, deleterStub('USER_NOT_FOUND'));
 
-    await service.deleteAccount(makeUser());
-    await service.deleteAccount(otherUser);
+    const result = await service.deleteAccount({ token: 'token-1' }, verifierStub());
 
-    const ids = repo.finalizeAnonymization.mock.calls.map(
-      (call) => (call[0] as { userId: string }).userId,
-    );
-    expect(ids).toEqual(['user-1', 'user-2']);
-    for (const call of repo.finalizeAnonymization.mock.calls) {
-      expect(call[0]).not.toHaveProperty('clerkSubject', 'sub_alice');
-    }
-    // No call ever carries the other user's identifier into the first write.
-    expect(repo.finalizeAnonymization.mock.calls[0]?.[0]).not.toMatchObject({ userId: 'user-2' });
+    expect(result).toEqual({ code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' });
+    expect(repo.finalizeDeletion).toHaveBeenCalledTimes(1);
   });
 
-  it('treats a keyed-tombstone uniqueness conflict as an already-denied subject once anonymization is confirmed', async () => {
-    repo.finalizeAnonymization.mockRejectedValueOnce(
-      new Prisma.PrismaClientKnownRequestError('unique', {
-        code: 'P2002',
-        clientVersion: '7.10.1',
+  it('provider failure returns the 202 pending outcome and never rolls back local denial', async () => {
+    const service = serviceWith(repo, deleterStub('FAILED'));
+    const before = Date.now();
+
+    const result = await service.deleteAccount({ token: 'token-1' }, verifierStub());
+
+    expect(result).toEqual({ code: 'DELETION_PENDING', lifecycleStatus: 'DELETION_PENDING' });
+    expect(repo.finalizeDeletion).not.toHaveBeenCalled();
+    expect(repo.recordDeletionFailure).toHaveBeenCalledTimes(1);
+    const [userId, errorCode, nextAttemptAt] = repo.recordDeletionFailure.mock.calls[0]!;
+    expect(userId).toBe('user-1');
+    expect(errorCode).toBe('auth/internal-error');
+    expect(nextAttemptAt.getTime()).toBeGreaterThan(before);
+    // No profile/status restoration call exists on the failure path.
+    expect(JSON.stringify(result)).not.toContain(UID);
+  });
+
+  it('revoked token on DELETE -> 401 and NO deletion transaction runs', async () => {
+    const verifier = verifierStub({
+      verifyIdToken: vi.fn(async () => {
+        throw new FirebaseAuthInvalidError('auth/id-token-revoked');
       }),
-    );
-    // The post-conflict confirmation inside finalize() must see ANONYMIZED
-    // before the idempotent result is returned. (There is no separate
-    // top-of-method status check any more — the global guard owns replay.)
-    repo.currentStatus.mockResolvedValueOnce('ANONYMIZED');
-    const revoker = revokerStub();
-    const service = serviceWith(repo, revoker);
-
-    const result = await service.deleteAccount(makeUser());
-
-    expect(result).toEqual({ code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' });
-    expect(repo.currentStatus).toHaveBeenCalledWith('user-1');
-    // The winner already recorded REVOKED — never call the provider again.
-    expect(revoker.revoke).not.toHaveBeenCalled();
-  });
-
-  it('still revokes when a losing request finds the winner outcome only pending', async () => {
-    repo.finalizeAnonymization.mockRejectedValueOnce(
-      new Prisma.PrismaClientKnownRequestError('unique', {
-        code: 'P2002',
-        clientVersion: '7.10.1',
-      }),
-    );
-    repo.currentStatus.mockResolvedValueOnce('ANONYMIZED');
-    repo.tombstoneFor.mockResolvedValueOnce({ providerRevocationOutcome: 'PENDING' });
-    const revoker = revokerStub();
-    const service = serviceWith(repo, revoker);
-
-    const result = await service.deleteAccount(makeUser());
-
-    expect(result).toEqual({ code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' });
-    expect(revoker.revoke).toHaveBeenCalledTimes(1);
-    // The stable local id is threaded through for audit-event attribution;
-    // the raw Clerk subject is passed only for the provider call.
-    expect(revoker.revoke).toHaveBeenCalledWith(
-      'user-1',
-      'sub_alice',
-      subjectDigestFor('sub_alice', SECRET),
-    );
-  });
-
-  it('conflicts on a tombstone conflict when local anonymization cannot be confirmed', async () => {
-    repo.finalizeAnonymization.mockRejectedValueOnce(
-      new Prisma.PrismaClientKnownRequestError('unique', {
-        code: 'P2002',
-        clientVersion: '7.10.1',
-      }),
-    );
-    // currentStatus stays ACTIVE — the PII-containing row was never cleared.
-    repo.hasOutstandingObligations.mockResolvedValueOnce(false);
+    } as never);
     const service = serviceWith(repo);
 
-    await expect(service.deleteAccount(makeUser())).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.deleteAccount({ token: 'token-1' }, verifier)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(repo.beginDeletion).not.toHaveBeenCalled();
   });
 
-  it('reports a recorded provider failure without restoring local access', async () => {
-    const service = serviceWith(repo, revokerStub('FAILED'));
-
-    const result = await service.deleteAccount(makeUser());
-
-    expect(result).toEqual({
-      code: 'PROVIDER_REVOCATION_FAILED',
-      lifecycleStatus: 'ANONYMIZED',
-    });
-    expect(repo.finalizeAnonymization).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects a subject with no local identity link', async () => {
+  it('Unavailable on the checkRevoked pre-check -> 503 fail-closed, no transaction', async () => {
+    const verifier = verifierStub({
+      verifyIdToken: vi.fn(async () => {
+        throw new FirebaseAuthUnavailableError('auth/internal-error');
+      }),
+    } as never);
     const service = serviceWith(repo);
-    await expect(
-      service.deleteAccount(makeUser({ clerkUserId: '', firebaseUid: '' })),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    await expect(service.deleteAccount({ token: 'token-1' }, verifier)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(repo.beginDeletion).not.toHaveBeenCalled();
+  });
+
+  it('Unavailable on getUser -> 503 fail-closed, no transaction', async () => {
+    const verifier = verifierStub({
+      getUser: vi.fn(async () => {
+        throw new FirebaseAuthUnavailableError('auth/internal-error');
+      }),
+    } as never);
+    const service = serviceWith(repo);
+
+    await expect(service.deleteAccount({ token: 'token-1' }, verifier)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(repo.beginDeletion).not.toHaveBeenCalled();
+  });
+
+  it('orphan identity: beginDeletion creates the placeholder path with the same sync semantics', async () => {
+    repo = repositoryStub('placeholder-user-id');
+    const service = serviceWith(repo, deleterStub('DELETED'));
+
+    const result = await service.deleteAccount({ token: 'token-1' }, verifierStub());
+
+    expect(result.code).toBe('ACCOUNT_ANONYMIZED');
+    expect(repo.beginDeletion).toHaveBeenCalledWith(UID);
+    expect(repo.finalizeDeletion).toHaveBeenCalledWith('placeholder-user-id');
   });
 });
