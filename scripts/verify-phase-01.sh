@@ -45,6 +45,17 @@ DB_URL="postgresql://postgres@127.0.0.1:${PORT}/${DB_NAME}"
 CONTAINER="ecom-v1-verify-$$"
 MODE=local
 
+# WR-03: cleanup state shared by the explicit step-3 release and the EXIT
+# trap, which stays armed for the whole run (never `trap - EXIT`).
+SKIPPED_COMPOSE=0
+COMPOSE_UP=0
+EMULATOR_LOG=""
+compose_down() {
+  if command -v docker >/dev/null 2>&1; then
+    docker compose down >/dev/null 2>&1 || true
+  fi
+  COMPOSE_UP=0
+}
 cleanup() {
   if [[ "$MODE" == "docker" ]]; then
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
@@ -52,6 +63,15 @@ cleanup() {
     pg_ctl -D "$WORK_DIR/data" -m fast -w stop >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK_DIR"
+  # Leak guards (WR-03): a failure/interruption after step 7 begins must not
+  # leave Compose containers or the emulator log behind.
+  if [[ "$COMPOSE_UP" == "1" ]]; then
+    compose_down
+  fi
+  if [[ -n "$EMULATOR_LOG" ]]; then
+    rm -f "$EMULATOR_LOG" || true
+  fi
+  return 0
 }
 trap cleanup EXIT
 
@@ -88,20 +108,29 @@ DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" \
   pnpm --filter @ecom-v1/api db:deploy
 
 log '==> [3/8] Releasing the disposable db:deploy database'
+# Release the DB now; the EXIT trap stays armed (cleanup is idempotent) so
+# later steps' resources are still reclaimed on failure/interruption (WR-03).
 cleanup
-trap - EXIT
 
 log '==> [4/8] API bundle: prisma generate + typecheck + build + db:test (apply/reset/re-apply) + full suite'
 pnpm --filter @ecom-v1/api verify
 
 log '==> [5/8] Compose configuration check'
-docker compose config --quiet
+# WR-03: config validation needs only the Docker CLI (not the daemon), but
+# must not kill the supported no-Docker fallback under `set -e`.
+if command -v docker >/dev/null 2>&1; then
+  docker compose config --quiet
+else
+  SKIPPED_COMPOSE=1
+  log 'SKIP: docker compose config — Docker CLI unavailable here. No Compose configuration or runtime pass is claimed.'
+fi
 
 log '==> [6/8] Compose build check'
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   docker compose build api
 else
-  log 'SKIP: docker compose build api — Docker daemon unavailable here; configuration validated above. No Compose runtime pass is claimed.'
+  SKIPPED_COMPOSE=1
+  log 'SKIP: docker compose build api — Docker daemon unavailable here; configuration validated above (when the CLI is present). No Compose runtime pass is claimed.'
 fi
 
 log '==> [7/8] Compose-boot smoke: shipped env boots api and serves /health/live'
@@ -109,13 +138,11 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   # Boot exactly the shipped compose.yaml environment (development NODE_ENV
   # + emulator host default): never override NODE_ENV or
   # FIREBASE_AUTH_EMULATOR_HOST here, or this gate stops proving HIGH-01.
-  compose_down() {
-    docker compose down >/dev/null 2>&1 || true
-  }
   if ! docker compose up -d --build postgres api; then
     compose_down
     die "docker compose up failed; shipped Compose env did not boot"
   fi
+  COMPOSE_UP=1
   # Bounded readiness poll on the real condition (not a fixed sleep).
   compose_ready=0
   for _ in $(seq 1 120); do
@@ -131,7 +158,8 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   fi
   compose_down
 else
-  log 'SKIP: docker compose up (Compose-boot smoke) — Docker daemon unavailable here; configuration validated above. No Compose runtime pass is claimed.'
+  SKIPPED_COMPOSE=1
+  log 'SKIP: docker compose up (Compose-boot smoke) — Docker daemon unavailable here; configuration validated above (when the CLI is present). No Compose runtime pass is claimed.'
 fi
 
 log '==> [8/8] Firebase Auth emulator spec (real Admin SDK, D-14; demo project, zero secrets)'
@@ -141,5 +169,13 @@ pnpm --filter @ecom-v1/api exec firebase emulators:exec --only auth --project de
 grep -q "firebase-emulator.e2e-spec.ts" "$EMULATOR_LOG" || die "emulator spec did not run"
 grep -Eq "Tests[[:space:]]+[1-9][0-9]* passed" "$EMULATOR_LOG" || die "emulator spec was skipped or ran no tests"
 rm -f "$EMULATOR_LOG"
+EMULATOR_LOG=""
 
-log '==> Phase 1 local gate PASSED'
+# WR-03: the final banner must not claim a full pass when Compose steps were
+# skipped. The supported no-Docker fallback still exits 0 (initdb path), but
+# the banner — and any log-scraping consumer — sees the skips honestly.
+if [[ "$SKIPPED_COMPOSE" == "1" ]]; then
+  log '==> Phase 1 local gate PASSED (Compose steps skipped: no Docker)'
+else
+  log '==> Phase 1 local gate PASSED'
+fi
