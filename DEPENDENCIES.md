@@ -131,6 +131,26 @@ expansion:
 - Any ORM alternative validation stack (e.g. Zod alongside class-validator) —
   one boundary-validation style only.
 
+## 6. Phase 1.2 owner-approved pins (D-19, approved 2026-12-09)
+
+Owner approved — delegating the firebase-tools choice to the orchestrator's
+recommendation — on 2026-12-09. **Nothing is installed by Plan 01**; installs
+are deferred to Plan 02. Exact pins only, no floating versions.
+
+| Package | Exact version | Licence | Kind | Rationale |
+|---------|---------------|---------|------|-----------|
+| `firebase-admin` | **14.5.1** | Apache-2.0 | runtime (`dependencies`, Plan 02) | NOT latest 14.6.0 (published 2026-12-08, violates ADR-016 7-day age rule); 14.5.1 published 2026-11-12, identical deps, engines `node>=22`. Google maintainers, no postinstall, slopcheck [OK] 2026-12-09. |
+| `firebase-tools` 15.37.0 | **15.37.0** | MIT | dev-only (`devDependencies`, Plan 02) | Today 2026-12-09; firebase-tools@15.38.1 (2026-12-03) is <7 days old, breaching ADR-016 7-day age rule (same basis as rejecting firebase-admin@14.6.0); 15.37.0 (2026-11-18) clears it. Google maintainers, no postinstall. |
+
+Approval date: **2026-12-09** (user_response: "approved — firebase-tools@15.37.0").
+
+**Confirmation (Phase 1.2 Plan 08, 2026-12-09):** both pins above are confirmed
+as installed exactly — `firebase-admin@14.5.1` (Apache-2.0, runtime) and
+`firebase-tools@15.37.0` (MIT, dev-only) in `apps/api/package.json`; licences
+and the 2026-12-09 approval date are as recorded in this section (Plan 01).
+`@clerk/backend` was removed from runtime by the Firebase migration and must
+not be reintroduced.
+
 ## 5. Provenance
 
 - All version pins above were verified against the official npm registry with

@@ -9,6 +9,9 @@ export const API_ERROR_CODES = {
   BAD_REQUEST: 'BAD_REQUEST',
   UNAUTHENTICATED: 'UNAUTHENTICATED',
   FORBIDDEN: 'FORBIDDEN',
+  // Locked stable 403 codes for the Firebase provisioning contract (D-07).
+  PROVISIONING_REQUIRED: 'provisioning_required',
+  EMAIL_NOT_VERIFIED: 'email_not_verified',
   NOT_FOUND: 'NOT_FOUND',
   CONFLICT: 'CONFLICT',
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
@@ -39,6 +42,8 @@ export const API_ERROR_MESSAGES: Readonly<Record<ApiErrorCode, string>> = Object
   BAD_REQUEST: 'The request could not be understood.',
   UNAUTHENTICATED: 'Authentication is required.',
   FORBIDDEN: 'You are not permitted to perform this action.',
+  provisioning_required: 'Provisioning is required before this resource is available.',
+  email_not_verified: 'Email verification is required before this resource is available.',
   NOT_FOUND: 'The requested resource was not found.',
   CONFLICT: 'The request conflicts with the current state.',
   SERVICE_UNAVAILABLE: 'A required dependency is temporarily unavailable.',

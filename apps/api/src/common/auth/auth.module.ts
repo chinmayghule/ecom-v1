@@ -1,9 +1,13 @@
 import { Module } from '@nestjs/common';
 import { IdentityModule } from '../../identity/identity.module';
 import { CapabilityGuard } from '../authorization/capability.guard';
-import { CLERK_TOKEN_VERIFIER } from './auth.types';
-import { ClerkAuthGuard } from './clerk-auth.guard';
-import { ClerkTokenVerifierService } from './clerk-token-verifier';
+import { FIREBASE_TOKEN_VERIFIER } from './auth.types';
+import { AdminAuthGuard } from './admin-auth.guard';
+import { FirebaseAuthGuard } from './firebase-auth.guard';
+import { FirebaseTokenVerifierService } from './firebase-token-verifier';
+import { PROVIDER_ACCOUNT_DELETION } from '../../identity/account-lifecycle.types';
+import { FirebaseAccountDeletionService } from '../../identity/firebase-account-deletion';
+import { DeletionSweepService } from '../../identity/deletion-sweep.service';
 
 export interface ApiCorsOptions {
   readonly origin: readonly string[];
@@ -14,7 +18,7 @@ export interface ApiCorsOptions {
 
 /**
  * Explicit CORS allowlist from the authorized web origins. Never a wildcard
- * origin with credentials (the browser sends the Clerk bearer token).
+ * origin with credentials (the browser sends the Firebase bearer token).
  */
 export function buildCorsOptions(webOrigins: readonly string[]): ApiCorsOptions {
   return Object.freeze<ApiCorsOptions>({
@@ -29,14 +33,33 @@ export function buildCorsOptions(webOrigins: readonly string[]): ApiCorsOptions 
  * Authentication boundary. The guard is exported so bootstrap can register it
  * globally; the resolver dependency comes from IdentityModule, so application
  * authorization stays rooted in local database state.
+ *
+ * The live global guard is FirebaseAuthGuard via FIREBASE_TOKEN_VERIFIER.
+ * AdminAuthGuard is provided here (not globally registered in main.ts): it
+ * needs both the verifier seam and IdentityModule's AdminAccountService,
+ * and IdentityModule cannot import this module without a cycle. No shipped
+ * route uses it in 1.2 — fixture routes only (D-12).
  */
 @Module({
   imports: [IdentityModule],
   providers: [
-    { provide: CLERK_TOKEN_VERIFIER, useClass: ClerkTokenVerifierService },
-    ClerkAuthGuard,
+    { provide: FIREBASE_TOKEN_VERIFIER, useClass: FirebaseTokenVerifierService },
+    FirebaseAuthGuard,
+    AdminAuthGuard,
+    CapabilityGuard,
+    FirebaseAccountDeletionService,
+    { provide: PROVIDER_ACCOUNT_DELETION, useExisting: FirebaseAccountDeletionService },
+    // The durable deletion sweep lives here (same cycle reason as
+    // AdminAuthGuard): it needs the verifier-backed adapter, which
+    // IdentityModule cannot inject. User-data access comes from
+    // IdentityModule's exported AccountLifecycleRepository.
+    DeletionSweepService,
+  ],
+  exports: [
+    FIREBASE_TOKEN_VERIFIER,
+    FirebaseAuthGuard,
+    AdminAuthGuard,
     CapabilityGuard,
   ],
-  exports: [CLERK_TOKEN_VERIFIER, ClerkAuthGuard, CapabilityGuard],
 })
 export class AuthModule {}

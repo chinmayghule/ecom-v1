@@ -9,8 +9,9 @@ export const REQUIRE_CAPABILITY_KEY = 'requireCapability';
  *
  * CUSTOMER is the implicit baseline for every authenticated local user, so it
  * is deliberately not a value here: an unannotated route remains available to
- * any resolved user. Merchant and admin are application-owned capabilities in
- * local state, additive and independent rather than mutually exclusive types.
+ * any resolved user. MERCHANT is the only privileged ordinary capability;
+ * administrator authority is exclusively an AdminAccount row (AUTH-05), never
+ * an ordinary capability, so 'ADMIN' cannot be required here at type level.
  */
 export type RequiredCapability = Exclude<ApplicationCapability, 'CUSTOMER'>;
 

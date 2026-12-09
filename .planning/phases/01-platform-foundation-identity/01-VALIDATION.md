@@ -9,6 +9,14 @@ created: 2026-11-16
 
 # Phase 1 — Validation Strategy
 
+> **Historical annotation (Phase 1.2, 2026-12-09):** this file is the Phase 1
+> validation record and is kept as history — it is not rewritten. Its
+> Clerk-specific sections (Clerk token-verifier suites, tombstone/provider
+> revocation tasks, live-Clerk manual checks) are Phase 1 evidence superseded
+> by Phase 1.2 (Firebase Authentication migration). The current validation
+> contract is
+> [`.planning/phases/01.2-baseline-reconciliation-firebase-migration/01.2-VALIDATION.md`](../01.2-baseline-reconciliation-firebase-migration/01.2-VALIDATION.md).
+
 > Per-phase validation contract for feedback sampling during execution.
 > Derived from `01-RESEARCH.md` § Validation Architecture and the nine Phase 1 PLAN.md files.
 > The test harness does not exist yet — it is created by Wave 2 (Plan 01-02 Task 3) and Wave 3 (Plan 01-04 Task 1).

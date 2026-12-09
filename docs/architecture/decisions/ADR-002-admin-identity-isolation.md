@@ -132,6 +132,16 @@ reopened here.
 - If a custom claim is used for UI hints, the server must still ignore it for
   authorization. A stale or forged claim changes nothing.
 
+## Bootstrap note (2026-12-09, Phase 1.2 D-11)
+
+The `BOOTSTRAP_ADMIN_EMAIL` environment variable seeds **only the first**
+`AdminAccount` row, and only at zero rows: if any `AdminAccount` already
+exists the bootstrap is inert and returns immediately. It is inert thereafter
+— changing the variable later never grants, alters or revokes an
+administrator. The `AdminAccount` row remains the sole admin authority
+(AdminAuthGuard attaches it; there is no email-allowlist grant). This note is
+an addendum only; the decision text above is unchanged.
+
 ## Evidence
 
 - `docs/architecture/README.md` (confirmed direction)

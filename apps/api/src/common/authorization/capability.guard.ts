@@ -19,12 +19,15 @@ const INSUFFICIENT_CAPABILITY = 'You are not permitted to perform this action.';
 /**
  * Pure capability decision over LOCAL application state only.
  *
- * Customer is the implicit baseline (handled by the absence of metadata); a
- * privileged action is satisfied only when the guard-resolved local user
- * actually holds that capability. Merchant capability will be derived from an
- * owned active store when that module exists in a later phase; keeping the
- * decision here as a pure function avoids a generic policy framework while
- * making the role matrix directly testable.
+ * Customer is the implicit baseline (handled by the absence of metadata); the
+ * only privileged ordinary capability is MERCHANT, satisfied only when the
+ * guard-resolved local user actually holds it. Administrator authority is
+ * exclusively an AdminAccount row checked by AdminAuthGuard — no ordinary
+ * capability (including a cast-through 'ADMIN') can satisfy this guard.
+ * Merchant capability will be derived from an owned active store when that
+ * module exists in a later phase; keeping the decision here as a pure
+ * function avoids a generic policy framework while making the role matrix
+ * directly testable.
  */
 export function hasRequiredCapability(
   granted: readonly ApplicationCapability[],
@@ -37,8 +40,8 @@ export function hasRequiredCapability(
  * Action-level authorization guard.
  *
  * Reads the required capability only from Reflector metadata and the caller
- * only from the request's `user`, which the global Clerk guard attaches after
- * verification. It never inspects body, query, params, headers or Clerk claims
+ * only from the request's `user`, which the global Firebase guard attaches after
+ * verification. It never inspects body, query, params, headers or token claims
  * for a role/owner field, so a client cannot supply its own authorization.
  */
 @Injectable()

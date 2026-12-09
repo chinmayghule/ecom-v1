@@ -2,12 +2,12 @@ import { ApiProperty } from '@nestjs/swagger';
 import type { ApplicationCapability } from '../../common/auth/auth.types';
 import type { UserProfile } from '../identity.types';
 
-const APPLICATION_CAPABILITIES = ['CUSTOMER', 'MERCHANT', 'ADMIN'] as const;
+const APPLICATION_CAPABILITIES = ['CUSTOMER', 'MERCHANT'] as const;
 
 /**
  * Wire type for GET /users/me.
  *
- * Only these four fields are documented and returned. The Clerk subject,
+ * Only these four fields are documented and returned. The provider subject,
  * tombstone, lifecycle audit and provider identifiers are intentionally absent
  * so a client can never observe another user's or the provider's internals.
  */

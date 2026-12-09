@@ -1,113 +1,128 @@
 import {
-  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Optional,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import type { AuthenticatedUser } from '../common/auth/auth.types';
-import { validateEnv } from '../common/config/env.validation';
-import { subjectDigestFor } from './identity.repository';
+import {
+  FirebaseAuthInvalidError,
+  FirebaseAuthUnavailableError,
+  type FirebaseTokenVerifier,
+} from '../common/auth/auth.types';
 import { AccountLifecycleRepository } from './account-lifecycle.repository';
 import {
-  PROVIDER_REVOCATION,
+  PROVIDER_ACCOUNT_DELETION,
+  deletionBackoffMs,
   type AccountDeletionResult,
-  type AccountLifecycleConfig,
-  type ProviderRevocation,
+  type DeleteAccountInput,
+  type ProviderAccountDeletion,
 } from './account-lifecycle.types';
+import { FirebaseAccountDeletionService } from './firebase-account-deletion';
 
-/** Anonymization temporarily denies a subject that has no resolvable local identity. */
 const AUTHENTICATION_FAILED = 'Authentication is required.';
-/** A conflicting tombstone does not prove the local PII was actually cleared. */
-const LOCAL_ANONYMIZATION_INCOMPLETE = 'Local anonymization could not be confirmed.';
-
-function isUniqueViolation(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
-}
+const AUTH_UNAVAILABLE = 'Authentication is temporarily unavailable.';
+/** Stable, non-sensitive admin-deletion refusal (HIGH-03): the exception
+ * filter renders any ForbiddenException as 403 FORBIDDEN. */
+const ADMIN_DELETION_FORBIDDEN =
+  'Administrator accounts cannot be deleted through this endpoint.';
 
 /**
- * Implements the owner-approved identity lifecycle:
+ * Local-first account deletion (ADR-004, D-13/D-18), one endpoint for
+ * provisioned and orphan identities.
  *
- *  - no outstanding obligations -> one local transaction anonymizes the
- *    profile and writes the keyed permanent tombstone (stable local id and
- *    all store/order references preserved);
- *  - outstanding obligations -> staged closure: stop new sales, retain the
- *    restricted completion capability, and do NOT anonymize early;
- *  - provider revocation is attempted only AFTER the local commit. A failure
- *    is recorded and returned as a conflict but never restores local access,
- *    because the committed tombstone is the authoritative deny marker.
- *
- * No legal retention period or new lifecycle state is introduced.
+ * Order is locked:
+ *  1. Service entry re-verifies the bearer token with checkRevoked and
+ *     confirms the Firebase user exists (this service is the named D-18
+ *     caller; the global guard does ordinary signature verification only).
+ *     Revoked/invalid -> 401, unavailable -> 503 fail-closed. NO transaction
+ *     has run yet, so a failed pre-check writes nothing. An AdminAccount
+ *     UID is refused there too (403, HIGH-03/D-10) — admins use the
+ *     separate Phase 6 flow (D-12), never this endpoint.
+ *  2. ONE transaction denies local access (DELETION_PENDING, profile
+ *     cleared, pending row) and commits BEFORE any provider call.
+ *  3. Exactly one sync provider deleteUser attempt outside the transaction:
+ *     success or user-not-found finalizes ANONYMIZED (UID cleared) -> 204;
+ *     failure records attempt/error-class/next_attempt_at -> 202. Provider
+ *     failure NEVER restores ACTIVE or the profile.
  */
 @Injectable()
 export class AccountLifecycleService {
-  private readonly tombstoneSecret: string;
-
   constructor(
     private readonly repository: AccountLifecycleRepository,
-    @Inject(PROVIDER_REVOCATION) private readonly revoker: ProviderRevocation,
-    @Optional() config?: AccountLifecycleConfig,
-  ) {
-    this.tombstoneSecret = (config ?? validateEnv()).tombstoneSecret;
-  }
+    @Optional()
+    @Inject(PROVIDER_ACCOUNT_DELETION)
+    private readonly deleter?: ProviderAccountDeletion,
+  ) {}
 
-  async deleteAccount(user: AuthenticatedUser): Promise<AccountDeletionResult> {
-    // A finalized subject never reaches this method over HTTP: the global guard
-    // rejects the keyed tombstone (401) before a controller resolves a local
-    // user, and finalization clears clerk_subject. The only reachable
-    // already-finalized path is the concurrent-deletion conflict handled in
-    // finalize() below, which returns the idempotent 204 result there.
-    if (user.clerkUserId.length === 0) {
-      // No verified external subject to key a tombstone from: fail closed.
+  async deleteAccount(
+    input: DeleteAccountInput,
+    verifier: FirebaseTokenVerifier,
+  ): Promise<AccountDeletionResult> {
+    let identity;
+    try {
+      identity = await verifier.verifyIdToken(input.token, { checkRevoked: true });
+    } catch (error: unknown) {
+      if (error instanceof FirebaseAuthUnavailableError) {
+        throw new ServiceUnavailableException(AUTH_UNAVAILABLE);
+      }
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
+    const firebaseUid = identity.firebaseUid;
+    if (firebaseUid.length === 0) {
       throw new UnauthorizedException(AUTHENTICATION_FAILED);
     }
 
-    if (await this.repository.hasOutstandingObligations(user.id)) {
-      // Staged closure: acceptable now, anonymization waits for obligations.
-      // The obligation re-check happens inside the same transaction as the
-      // closure writes; if it resolved in the interim, fall through and
-      // finalize instead of reporting a closure that was not applied (WR-04).
-      if (await this.repository.acceptClosure(user.id)) {
-        return { code: 'CLOSURE_ACCEPTED', lifecycleStatus: 'CLOSURE_ACCEPTED' };
-      }
-    }
-
-    const subjectDigest = subjectDigestFor(user.clerkUserId, this.tombstoneSecret);
-    const alreadyFinalized = await this.finalize(user.id, subjectDigest);
-    if (alreadyFinalized) {
-      // A concurrent request already committed the tombstone and recorded a
-      // successful provider revocation. Re-revoking would 404 and be wrongly
-      // recorded as FAILED over the winner's REVOKED (WR-02).
-      return { code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' };
-    }
-
-    // Local commit is done and authoritative. Provider revocation follows and
-    // is fail-closed: its failure cannot roll back or re-enable the account.
-    const provider = await this.revoker.revoke(user.id, user.clerkUserId, subjectDigest);
-    return provider.outcome === 'REVOKED'
-      ? { code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' }
-      : { code: 'PROVIDER_REVOCATION_FAILED', lifecycleStatus: 'ANONYMIZED' };
-  }
-
-  /** Returns true when a concurrent request already finalized with REVOKED. */
-  private async finalize(userId: string, subjectDigest: string): Promise<boolean> {
     try {
-      await this.repository.finalizeAnonymization({ userId, subjectDigest });
-      return false;
+      await verifier.getUser(firebaseUid);
     } catch (error: unknown) {
-      if (!isUniqueViolation(error)) throw error;
-      // A concurrent request may have written the keyed tombstone. Confirm the
-      // local row is actually anonymized before claiming success or calling the
-      // provider: a tombstone from another path must not yield a 204 while PII
-      // and a live clerk_subject are still present (WR-03).
-      if ((await this.repository.currentStatus(userId)) !== 'ANONYMIZED') {
-        throw new ConflictException(LOCAL_ANONYMIZATION_INCOMPLETE);
+      if (error instanceof FirebaseAuthUnavailableError) {
+        throw new ServiceUnavailableException(AUTH_UNAVAILABLE);
       }
-      // Skip a second provider call only when the winner's outcome is already
-      // terminal success; otherwise this request still completes the revoke.
-      const tombstone = await this.repository.tombstoneFor(subjectDigest);
-      return tombstone?.providerRevocationOutcome === 'REVOKED';
+      if (error instanceof FirebaseAuthInvalidError && error.code === 'auth/user-not-found') {
+        // Provider user already gone: the local denial + sync attempt below
+        // still run, and the sync attempt's user-not-found finalizes (D-13).
+      } else {
+        throw new UnauthorizedException(AUTHENTICATION_FAILED);
+      }
     }
+
+    // HIGH-03: mirror provisioning's D-10 admin rejection. An administrator
+    // must use the separate admin flow (Phase 6, D-12), never this endpoint;
+    // without this check the placeholder insert hits the disjointness
+    // trigger as an unhandled 500. No transaction/provider call on this path.
+    if ((await this.repository.findAdminByFirebaseUid(firebaseUid)) !== undefined) {
+      throw new ForbiddenException(ADMIN_DELETION_FORBIDDEN);
+    }
+
+    // WR-04: mirror provisioning — a bootstrap creating the AdminAccount
+    // between the check above and beginDeletion makes the placeholder
+    // insert hit the disjointness trigger (not the P2002 the repository
+    // retries). Catch ANY beginDeletion failure, re-read the admin side,
+    // and map a hit to the same deliberate 403 instead of a 500.
+    let userId: string;
+    try {
+      ({ userId } = await this.repository.beginDeletion(firebaseUid));
+    } catch (error: unknown) {
+      if ((await this.repository.findAdminByFirebaseUid(firebaseUid)) !== undefined) {
+        throw new ForbiddenException(ADMIN_DELETION_FORBIDDEN);
+      }
+      throw error;
+    }
+
+    const deleter = this.deleter ?? new FirebaseAccountDeletionService(verifier);
+    const outcome = await deleter.deleteProviderUser(firebaseUid);
+    if (outcome.status === 'FAILED') {
+      await this.repository.recordDeletionFailure(
+        userId,
+        outcome.errorCode ?? 'PROVIDER_DELETE_FAILED',
+        new Date(Date.now() + deletionBackoffMs(1)),
+      );
+      return { code: 'DELETION_PENDING', lifecycleStatus: 'DELETION_PENDING' };
+    }
+
+    await this.repository.finalizeDeletion(userId);
+    return { code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' };
   }
 }

@@ -70,9 +70,9 @@ export class PrivateResourceController {
     return order;
   }
 
-  /** Privileged route: server metadata only, never a client-supplied role. */
-  @Post('admin/action')
-  @RequireCapability('ADMIN')
+  /** Privileged route: server metadata only, never a client-supplied role. MERCHANT is the only privileged ordinary capability (HIGH-02). */
+  @Post('merchant/action')
+  @RequireCapability('MERCHANT')
   adminAction(@CurrentUser() user: AuthenticatedUser): { readonly ok: true; readonly actorId: string } {
     return { ok: true, actorId: user.id };
   }

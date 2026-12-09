@@ -18,35 +18,45 @@ import { RequireCapability } from './require-capability.decorator';
 
 const CUSTOMER: AuthenticatedUser = Object.freeze({
   id: 'local-customer',
-  clerkUserId: 'sub-customer',
+  firebaseUid: 'sub-customer',
   email: 'customer@example.test',
   displayName: 'Customer',
   capabilities: Object.freeze(['CUSTOMER'] as const),
 });
 
-const ADMIN: AuthenticatedUser = Object.freeze({
-  id: 'local-admin',
-  clerkUserId: 'sub-admin',
-  email: 'admin@example.test',
-  displayName: 'Admin',
-  capabilities: Object.freeze(['CUSTOMER', 'ADMIN'] as const),
+const MERCHANT: AuthenticatedUser = Object.freeze({
+  id: 'local-merchant',
+  firebaseUid: 'sub-merchant',
+  email: 'merchant@example.test',
+  displayName: 'Merchant',
+  capabilities: Object.freeze(['CUSTOMER', 'MERCHANT'] as const),
 });
+
+// A cast-through legacy ADMIN capability (HIGH-02): no ordinary principal
+// may hold or satisfy an ADMIN capability through this guard.
+const CAST_THROUGH_ADMIN = Object.freeze({
+  id: 'local-cast-admin',
+  firebaseUid: 'sub-cast-admin',
+  email: 'cast-admin@example.test',
+  displayName: 'Cast Admin',
+  capabilities: Object.freeze(['CUSTOMER', 'ADMIN'] as const),
+}) as unknown as AuthenticatedUser;
 
 @Controller('capability-probe')
 class CapabilityProbeController {
-  @Get('admin-data')
-  @RequireCapability('ADMIN')
-  adminData(@CurrentUser() user: AuthenticatedUser): Record<string, unknown> {
-    return { protected: 'admin-only-data', id: user.id };
+  @Get('merchant-data')
+  @RequireCapability('MERCHANT')
+  merchantData(@CurrentUser() user: AuthenticatedUser): Record<string, unknown> {
+    return { protected: 'merchant-only-data', id: user.id };
   }
 
-  @Post('admin-action')
-  @RequireCapability('ADMIN')
-  adminAction(
+  @Post('merchant-action')
+  @RequireCapability('MERCHANT')
+  merchantAction(
     @Body() body: Record<string, unknown>,
     @CurrentUser() user: AuthenticatedUser,
   ): Record<string, unknown> {
-    return { protected: 'admin-only-data', id: user.id, body };
+    return { protected: 'merchant-only-data', id: user.id, body };
   }
 
   @Get('baseline')
@@ -56,7 +66,7 @@ class CapabilityProbeController {
 }
 
 /**
- * Capability decisions are tested in isolation from Clerk verification: an
+ * Capability decisions are tested in isolation from token verification: an
  * attach-user guard stands in for the global auth guard and sets ONLY the
  * server-resolved local user. Client-supplied role/user fields are never read.
  */
@@ -87,35 +97,44 @@ describe('CapabilityGuard (action-level, local state only)', () => {
     await app.close();
   });
 
-  it('denies a customer request to an admin-only route with 403 and no protected data', async () => {
+  it('denies a customer request to a merchant-only route with 403 and no protected data', async () => {
     currentUser = CUSTOMER;
     const response = await request(app.getHttpServer())
-      .get('/capability-probe/admin-data')
+      .get('/capability-probe/merchant-data')
       .expect(403);
-    expect(JSON.stringify(response.body)).not.toContain('admin-only-data');
+    expect(JSON.stringify(response.body)).not.toContain('merchant-only-data');
     expect(response.body).not.toHaveProperty('id');
   });
 
-  it('allows an admin request to the same route', async () => {
-    currentUser = ADMIN;
+  it('allows a merchant request to the same route', async () => {
+    currentUser = MERCHANT;
     const response = await request(app.getHttpServer())
-      .get('/capability-probe/admin-data')
+      .get('/capability-probe/merchant-data')
       .expect(200);
-    expect(response.body).toEqual({ protected: 'admin-only-data', id: 'local-admin' });
+    expect(response.body).toEqual({ protected: 'merchant-only-data', id: 'local-merchant' });
+  });
+
+  it('denies a cast-through ADMIN capability on every guarded route (HIGH-02)', async () => {
+    currentUser = CAST_THROUGH_ADMIN;
+    await request(app.getHttpServer()).get('/capability-probe/merchant-data').expect(403);
+    await request(app.getHttpServer())
+      .post('/capability-probe/merchant-action')
+      .send({ capability: 'ADMIN' })
+      .expect(403);
   });
 
   it('never lets client body/query fields supply capability or owner metadata', async () => {
     currentUser = CUSTOMER;
     await request(app.getHttpServer())
-      .post('/capability-probe/admin-action')
-      .query({ capability: 'ADMIN', role: 'ADMIN', userId: 'local-admin' })
-      .send({ capability: 'ADMIN', capabilities: ['ADMIN'], role: 'ADMIN', user: { id: 'attacker' } })
+      .post('/capability-probe/merchant-action')
+      .query({ capability: 'MERCHANT', role: 'ADMIN', userId: 'local-merchant' })
+      .send({ capability: 'MERCHANT', capabilities: ['MERCHANT'], role: 'ADMIN', user: { id: 'attacker' } })
       .expect(403);
   });
 
   it('denies an unauthenticated request before any capability is granted', async () => {
     currentUser = undefined;
-    await request(app.getHttpServer()).get('/capability-probe/admin-data').expect(401);
+    await request(app.getHttpServer()).get('/capability-probe/merchant-data').expect(401);
   });
 
   it('leaves unannotated baseline routes open to any authenticated local user', async () => {
@@ -127,10 +146,11 @@ describe('CapabilityGuard (action-level, local state only)', () => {
 
 describe('hasRequiredCapability (pure local-state policy)', () => {
   it('treats customer as the implicit baseline and checks only persisted capabilities', () => {
-    expect(hasRequiredCapability(['CUSTOMER'], 'ADMIN')).toBe(false);
-    expect(hasRequiredCapability(['CUSTOMER', 'ADMIN'], 'ADMIN')).toBe(true);
     expect(hasRequiredCapability(['CUSTOMER'], 'MERCHANT')).toBe(false);
     expect(hasRequiredCapability(['CUSTOMER', 'MERCHANT'], 'MERCHANT')).toBe(true);
-    expect(hasRequiredCapability(['CUSTOMER', 'MERCHANT'], 'ADMIN')).toBe(false);
+    // A cast-through ADMIN never satisfies the only privileged capability.
+    expect(
+      hasRequiredCapability(['CUSTOMER', 'ADMIN'] as never, 'MERCHANT'),
+    ).toBe(false);
   });
 });

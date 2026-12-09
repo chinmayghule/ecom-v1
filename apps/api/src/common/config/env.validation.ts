@@ -1,5 +1,5 @@
 import { plainToInstance } from 'class-transformer';
-import { IsNotEmpty, IsString, Matches, validateSync } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, Matches, validateSync } from 'class-validator';
 import { isValidWebOrigin, parseWebOrigins } from '../auth/auth.types';
 
 /**
@@ -17,38 +17,36 @@ export const DATABASE_ACQUIRE_TIMEOUT_MS = 5_000;
 export const DATABASE_IDLE_TIMEOUT_MS = 10_000;
 
 /**
- * Tombstone digests are HMACs keyed by TOMBSTONE_SECRET, so the secret is
- * effectively permanent key material. Weak values are rejected at startup
- * because rotating or losing them silently re-opens deleted subjects (WR-05).
+ * Bare host:port emulator host (no scheme — the Admin SDK requires this form).
+ * IN-08: the port group excludes 0 (`[1-9]\d{0,4}`) and validateEnv applies
+ * the numeric `<= 65535` bound, so `host:0`/`host:99999` fail at startup
+ * instead of obscurely at SDK connection time.
  */
-export const MIN_TOMBSTONE_SECRET_LENGTH = 16;
-const WEAK_TOMBSTONE_SECRETS: ReadonlySet<string> = new Set([
-  'changeme',
-  'change-me',
-  'default',
-  'dev',
-  'development',
-  'mysecret',
-  'password',
-  'placeholder',
-  'secret',
-  'test',
-  'test-secret',
-]);
+const EMULATOR_HOST_PATTERN = /^[A-Za-z0-9.-]+:([1-9]\d{0,4})$/;
+const MAX_EMULATOR_PORT = 65_535;
+
+/** IN-08: PEM-shaped service-account private key (Firebase SA keys). */
+const PRIVATE_KEY_PEM_PATTERN = /-----BEGIN PRIVATE KEY-----/;
+/** IN-08: plausible client_email shape for a service account. */
+const CLIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const REQUIRED_ENV_KEYS = [
   'DATABASE_URL',
   'DIRECT_URL',
-  'CLERK_SECRET_KEY',
-  'CLERK_JWT_KEY',
-  'CLERK_WEB_ORIGIN',
-  'CLERK_ISSUER',
-  'CLERK_AUDIENCE',
-  'ADMIN_EMAILS',
-  'TOMBSTONE_SECRET',
+  'FIREBASE_PROJECT_ID',
+  'CORS_ORIGINS',
+] as const;
+
+export const OPTIONAL_ENV_KEYS = [
+  'FIREBASE_AUTH_EMULATOR_HOST',
+  'FIREBASE_SERVICE_ACCOUNT_JSON',
+  'BOOTSTRAP_ADMIN_EMAIL',
+  'NODE_ENV',
 ] as const;
 
 export type RequiredEnvKey = (typeof REQUIRED_ENV_KEYS)[number];
+export type OptionalEnvKey = (typeof OPTIONAL_ENV_KEYS)[number];
+export type ConfigEnvKey = RequiredEnvKey | OptionalEnvKey;
 
 class RuntimeEnv {
   @IsString()
@@ -63,34 +61,27 @@ class RuntimeEnv {
 
   @IsString()
   @IsNotEmpty()
-  CLERK_SECRET_KEY!: string;
+  FIREBASE_PROJECT_ID!: string;
 
   @IsString()
   @IsNotEmpty()
-  CLERK_JWT_KEY!: string;
+  CORS_ORIGINS!: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  CLERK_WEB_ORIGIN!: string;
+  FIREBASE_AUTH_EMULATOR_HOST?: string;
 
-  /** Expected `iss` claim of Clerk session tokens — an http(s) URL. */
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  @Matches(/^https?:\/\//, { message: 'must be an http(s) URL' })
-  CLERK_ISSUER!: string;
+  FIREBASE_SERVICE_ACCOUNT_JSON?: string;
 
-  /** Expected `aud` claim of Clerk session tokens (the instance identifier). */
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  CLERK_AUDIENCE!: string;
+  BOOTSTRAP_ADMIN_EMAIL?: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  ADMIN_EMAILS!: string;
-
-  @IsString()
-  @IsNotEmpty()
-  TOMBSTONE_SECRET!: string;
+  NODE_ENV?: string;
 }
 
 export interface AppConfig {
@@ -98,15 +89,15 @@ export interface AppConfig {
   readonly databaseUrl: string;
   /** Direct connection — used only by migration CLI commands. */
   readonly directUrl: string;
-  readonly clerkSecretKey: string;
-  readonly clerkJwtKey: string;
-  readonly clerkWebOrigin: string;
-  /** Pinned `iss` / `aud` claims for fail-closed networkless token verification. */
-  readonly clerkIssuer: string;
-  readonly clerkAudience: string;
-  readonly adminEmails: readonly string[];
-  /** Server-side HMAC secret for permanent keyed tombstones; never persisted raw. */
-  readonly tombstoneSecret: string;
+  readonly firebaseProjectId: string;
+  /** Bare host:port of the local Auth emulator; never set in production. */
+  readonly firebaseAuthEmulatorHost?: string;
+  /** Optional secret-managed service-account JSON (non-emulator runs only). */
+  readonly firebaseServiceAccountJson?: string;
+  /** First-admin bootstrap seed only (inert once an AdminAccount exists). */
+  readonly bootstrapAdminEmail?: string;
+  /** Explicit CORS allowlist derived from CORS_ORIGINS. */
+  readonly corsOrigins: readonly string[];
   readonly databasePoolMax: number;
   readonly databaseAcquireTimeoutMs: number;
   readonly databaseIdleTimeoutMs: number;
@@ -114,7 +105,7 @@ export interface AppConfig {
 
 /** Error whose message contains only variable names, never values. */
 export class ConfigurationError extends Error {
-  constructor(readonly invalidKeys: readonly RequiredEnvKey[]) {
+  constructor(readonly invalidKeys: readonly ConfigEnvKey[]) {
     super(
       `Invalid runtime configuration: ${invalidKeys.join(', ')}. ` +
         'Set these environment variables; values are intentionally never logged.',
@@ -128,55 +119,103 @@ export class ConfigurationError extends Error {
  * Throws ConfigurationError listing only the names of invalid variables.
  */
 export function validateEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const allKeys: readonly string[] = [...REQUIRED_ENV_KEYS, ...OPTIONAL_ENV_KEYS];
   const picked: Record<string, string | undefined> = {};
-  for (const key of REQUIRED_ENV_KEYS) {
-    picked[key] = env[key];
+  for (const key of allKeys) {
+    const value = env[key];
+    picked[key] = value !== undefined && value.trim().length === 0 ? undefined : value;
   }
 
   const parsed = plainToInstance(RuntimeEnv, picked);
   const errors = validateSync(parsed, { forbidUnknownValues: false });
   if (errors.length > 0) {
-    const invalidKeys = REQUIRED_ENV_KEYS.filter((key) =>
+    const invalidKeys = allKeys.filter((key) =>
       errors.some((error) => error.property === key),
-    );
+    ) as ConfigEnvKey[];
     throw new ConfigurationError(
       invalidKeys.length > 0 ? invalidKeys : [...REQUIRED_ENV_KEYS],
     );
   }
 
-  // A syntactically non-empty but effectively empty allowlist (e.g. "," or
-  // " , ,") would make the Clerk SDK skip the azp check entirely. Fail startup
-  // instead of silently shipping an unguarded verifier (CR-01).
-  const webOrigins = parseWebOrigins(parsed.CLERK_WEB_ORIGIN);
-  if (webOrigins.length === 0 || webOrigins.some((origin) => !isValidWebOrigin(origin))) {
-    throw new ConfigurationError(['CLERK_WEB_ORIGIN']);
+  // CORS allowlist must be non-empty and well-formed; never fall back to a
+  // wildcard with credentials.
+  const corsOrigins = parseWebOrigins(parsed.CORS_ORIGINS);
+  if (corsOrigins.length === 0 || corsOrigins.some((origin) => !isValidWebOrigin(origin))) {
+    throw new ConfigurationError(['CORS_ORIGINS']);
   }
 
-  // HMAC key material: reject short or obviously placeholder secrets. A value
-  // that is merely non-empty would let a shipped default silently invalidate
-  // every permanent tombstone if it ever changed (WR-05).
-  const tombstoneSecret = parsed.TOMBSTONE_SECRET.trim();
-  if (
-    tombstoneSecret.length < MIN_TOMBSTONE_SECRET_LENGTH ||
-    WEAK_TOMBSTONE_SECRETS.has(tombstoneSecret.toLowerCase())
-  ) {
-    throw new ConfigurationError(['TOMBSTONE_SECRET']);
+  // The Auth emulator accepts unsigned tokens by design (Pitfall 3 /
+  // threat T-1.2-02): fail closed by ALLOWLIST (WR-01). Only an explicit
+  // normalized `development`/`test` may carry an emulator host; unset,
+  // typo (`prod`), or any other label (`staging`, `production`) is rejected.
+  const ALLOWED_EMULATOR_NODE_ENVS = new Set(['development', 'test']);
+  const normalizedNodeEnv = parsed.NODE_ENV?.trim().toLowerCase();
+  const emulatorHost = parsed.FIREBASE_AUTH_EMULATOR_HOST?.trim();
+  if (emulatorHost !== undefined) {
+    const portMatch = EMULATOR_HOST_PATTERN.exec(emulatorHost);
+    if (portMatch === null || Number(portMatch[1]) > MAX_EMULATOR_PORT) {
+      throw new ConfigurationError(['FIREBASE_AUTH_EMULATOR_HOST']);
+    }
+    if (!ALLOWED_EMULATOR_NODE_ENVS.has(normalizedNodeEnv ?? '')) {
+      throw new ConfigurationError(['FIREBASE_AUTH_EMULATOR_HOST']);
+    }
   }
 
-  const adminEmails = parsed.ADMIN_EMAILS.split(',')
-    .map((email) => email.trim().toLowerCase())
-    .filter((email) => email.length > 0);
+  // Service-account secret, when supplied, must be a JSON object with the
+  // fields the Admin SDK needs, for this project. Its value is never logged
+  // or echoed; failures name only the variable.
+  const serviceAccountJson = parsed.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (serviceAccountJson !== undefined) {
+    let valid = false;
+    try {
+      const value: unknown = JSON.parse(serviceAccountJson);
+      if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        const record = value as Record<string, unknown>;
+        const nonEmptyString = (field: unknown): field is string =>
+          typeof field === 'string' && field.trim().length > 0;
+        // IN-08: shape must be plausible enough to fail HERE, at startup,
+        // not lazily inside cert(...) on the first authenticated request:
+        // PEM-shaped key, email-shaped client_email, typed service account.
+        valid =
+          nonEmptyString(record['private_key']) &&
+          PRIVATE_KEY_PEM_PATTERN.test(record['private_key']) &&
+          nonEmptyString(record['client_email']) &&
+          CLIENT_EMAIL_PATTERN.test(record['client_email'].trim()) &&
+          record['type'] === 'service_account' &&
+          nonEmptyString(record['project_id']) &&
+          record['project_id'].trim() === parsed.FIREBASE_PROJECT_ID.trim();
+      }
+    } catch {
+      valid = false;
+    }
+    if (!valid) {
+      throw new ConfigurationError(['FIREBASE_SERVICE_ACCOUNT_JSON']);
+    }
+  }
+
+  // Without an emulator host or credentials the verifier could only
+  // initialize credential-less and fail obscurely on privileged calls:
+  // fail closed at startup instead (MEDIUM-04c).
+  if (emulatorHost === undefined && serviceAccountJson === undefined) {
+    throw new ConfigurationError(['FIREBASE_SERVICE_ACCOUNT_JSON']);
+  }
+
+  const bootstrapAdminEmail = parsed.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
 
   return Object.freeze<AppConfig>({
     databaseUrl: parsed.DATABASE_URL,
     directUrl: parsed.DIRECT_URL,
-    clerkSecretKey: parsed.CLERK_SECRET_KEY,
-    clerkJwtKey: parsed.CLERK_JWT_KEY,
-    clerkWebOrigin: parsed.CLERK_WEB_ORIGIN,
-    clerkIssuer: parsed.CLERK_ISSUER.trim(),
-    clerkAudience: parsed.CLERK_AUDIENCE.trim(),
-    adminEmails: Object.freeze(adminEmails),
-    tombstoneSecret: parsed.TOMBSTONE_SECRET,
+    firebaseProjectId: parsed.FIREBASE_PROJECT_ID.trim(),
+    ...(emulatorHost !== undefined
+      ? { firebaseAuthEmulatorHost: emulatorHost }
+      : {}),
+    ...(serviceAccountJson !== undefined
+      ? { firebaseServiceAccountJson: serviceAccountJson }
+      : {}),
+    ...(bootstrapAdminEmail !== undefined && bootstrapAdminEmail.length > 0
+      ? { bootstrapAdminEmail }
+      : {}),
+    corsOrigins: Object.freeze([...corsOrigins]),
     databasePoolMax: DATABASE_POOL_MAX,
     databaseAcquireTimeoutMs: DATABASE_ACQUIRE_TIMEOUT_MS,
     databaseIdleTimeoutMs: DATABASE_IDLE_TIMEOUT_MS,

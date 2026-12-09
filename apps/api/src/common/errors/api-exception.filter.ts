@@ -116,6 +116,19 @@ function mapException(exception: unknown): MappedError {
     return { statusCode: 401, code: API_ERROR_CODES.UNAUTHENTICATED };
   }
   if (exception instanceof ForbiddenException) {
+    // Locked provisioning-contract codes (D-07) ride on the guard/service
+    // ForbiddenException message token; map them to their stable wire codes.
+    const response = exception.getResponse();
+    const message =
+      typeof response === 'object' && response !== null && 'message' in response
+        ? (response as { message: unknown }).message
+        : undefined;
+    if (message === API_ERROR_CODES.PROVISIONING_REQUIRED) {
+      return { statusCode: 403, code: API_ERROR_CODES.PROVISIONING_REQUIRED };
+    }
+    if (message === API_ERROR_CODES.EMAIL_NOT_VERIFIED) {
+      return { statusCode: 403, code: API_ERROR_CODES.EMAIL_NOT_VERIFIED };
+    }
     return { statusCode: 403, code: API_ERROR_CODES.FORBIDDEN };
   }
   if (exception instanceof NotFoundException) {

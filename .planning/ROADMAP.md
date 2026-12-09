@@ -17,7 +17,7 @@ This roadmap delivers Stage 1 of the marketplace-lite e-commerce application: a 
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
 - [x] **Phase 1: Platform Foundation & Identity** - Runnable monorepo + Docker/CI foundation; verified Clerk sessions become local users with server-enforced roles and account lifecycle (completed 2026-11-17; Clerk implementation is historical, migrated by Phase 1.2)
-- [ ] **Phase 1.2 (INSERTED): Baseline Reconciliation & Firebase Migration** - Merge the docs baseline, audit code conformity, and migrate the Phase 1 Clerk identity subsystem to Firebase Authentication while keeping backend-enforced authorization and account lifecycle
+- [x] **Phase 1.2 (INSERTED): Baseline Reconciliation & Firebase Migration** - Merge the docs baseline, audit code conformity, and migrate the Phase 1 Clerk identity subsystem to Firebase Authentication while keeping backend-enforced authorization and account lifecycle (completed 2026-12-09)
 - [ ] **Phase 2: Gallery, Stores & Catalogue (Backend)** - Image gallery, merchant self-onboarding, product/inventory management and category governance at the API level
 - [ ] **Phase 3: Cart, Checkout, Payments & Orders (Backend)** - The transaction core: persistent carts, backend-authoritative totals, atomic inventory, deterministic mock payment, order lifecycle
 - [ ] **Phase 3.1 (INSERTED): In-App Notifications (Backend)** - Principal-scoped persistent inbox, deduplicated server-derived creation, durable fan-out and retention for Customers, Merchants and Admins
@@ -81,7 +81,20 @@ Notes:
   8. Hybrid session revocation is enforced: local account-state checks on every protected request, Firebase revocation checks on admin routes and sensitive operations, fail closed when a required privileged check is unavailable.
   9. API integration and role-matrix tests prove customer, merchant and admin authentication/authorization under Firebase, including cross-tenant denial; the OpenAPI contract and generated client reflect the new auth surface.
 
-**Plans**: TBD (Gate 0 baseline merge + est. 6–8 plans across two workstreams: Workstream A code-conformity audit of `apps/api`/`apps/web` fixing identity/admin deviations only; Workstream B Firebase Admin SDK + web client wiring and env/config; Prisma migration to `firebase_uid`, remove tombstone model, pending-deletion record and data migration; Firebase guard + explicit provisioning + hybrid revocation; admin `AdminAccount` + email-link sign-in + last-admin guard + single-admin recovery runbook; account deletion/lifecycle + orphan policy; API integration/role-matrix tests + OpenAPI/client; docs update)
+**Plans**: 11 plans (8 original + 3 gap-closure plans 09–11 from VERIFICATION.md; sequential per D-04 — one PR per plan, <1,000 lines each; Gate 0 satisfied per D-01, no web client per D-03/Phase 5)
+
+Plans:
+- [x] 01.2-01-PLAN.md — Workstream A conformity report (A1–A13, baseline 410430a) + blocking owner approval of firebase-admin@14.5.1 / firebase-tools exact pins (D-15, D-19)
+- [x] 01.2-02-PLAN.md — Install approved pins; Prisma `0002` migration (firebase_uid, AdminAccount, PendingDeletion, D-10 trigger, drop Clerk/tombstone) + db:test proof; FIREBASE_TOKEN_VERIFIER seam + env swap (D-17, D-10, D-16)
+- [x] 01.2-03-PLAN.md — Read-only guard (no auto-provisioning), locked 401/403 codes, explicit POST /users/me/provision (D-06, D-07, AUTH-01/04)
+- [x] 01.2-04-PLAN.md — AdminAccount bootstrap-only env seed, AdminAuthGuard principal separation, last-admin guard; fixture routes only (D-11, D-12, AUTH-05)
+- [x] 01.2-05-PLAN.md — Local-first deletion (204/202), orphan placeholder, durable 60s pending-deletion sweep (D-05, D-13, AUTH-06)
+- [x] 01.2-06-PLAN.md — Firebase Auth emulator spec (real Admin SDK) in verify gate; purge Clerk from runtime/config/Compose/CI/tests (D-14, D-16)
+- [x] 01.2-07-PLAN.md — OpenAPI Firebase contract + deterministic baseline; role-matrix/acceptance completion (D-20, AUTH-01..06)
+- [x] 01.2-08-PLAN.md — Docs slice: identity/ops docs to Firebase, Clerk historical, ADR-002 bootstrap addendum, GIT_WORKFLOW 1.2 exception (D-21, D-04)
+- [x] 01.2-09-PLAN.md — Gap closure (HIGH-01 + MEDIUM-04): Compose boots (NODE_ENV=development), fail-closed env validation, Compose-boot smoke in verify gate
+- [x] 01.2-10-PLAN.md — Gap closure (HIGH-02 + MEDIUM-01/02/05): remove ordinary ADMIN capability everywhere (migration 0003), advisory-lock bootstrap/last-admin, AppConfig bootstrap email
+- [x] 01.2-11-PLAN.md — Gap closure (HIGH-03 + MEDIUM-03 + SC2/A3): admin-UID DELETE 403, P2002-retry orphan deletion, CONFORMITY A3 discharge note
 
 Notes:
 - **Gate 0.** The documentation baseline branch (`experiment/gsd-reconciliation-2026-12-09`) is merged before any Workstream work starts.
@@ -281,7 +294,7 @@ Notes:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Platform Foundation & Identity | 9/9 | Complete   | 2026-11-17 |
-| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 0/TBD | Not started | - |
+| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 11/11 | Complete   | 2026-12-09 |
 | 2. Gallery, Stores & Catalogue | 0/TBD | Not started | - |
 | 3. Cart, Checkout, Payments & Orders | 0/TBD | Not started | - |
 | 3.1. In-App Notifications (Backend) (INSERTED) | 0/TBD | Not started | - |

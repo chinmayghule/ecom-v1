@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-stopped_at: Phase 1 complete; Phase 01.1 abandoned by owner decision; next work is Phase 1.2 (Baseline Reconciliation & Firebase Migration) planning
-last_updated: "2026-12-09T00:00:00.000Z"
-last_activity: 2026-12-09 -- GSD reconciliation: inserted Phase 1.2 (Baseline Reconciliation & Firebase Migration) and Phase 3.1 (in-app notifications); next work is Phase 1.2 planning
+status: "Phase 01.2 shipped — PR #5"
+stopped_at: Completed 01.2-11-PLAN.md
+last_updated: "2026-12-09T10:37:48.517Z"
+last_activity: 2026-12-09
 progress:
-  total_phases: 10
+  total_phases: 9
   completed_phases: 1
-  total_plans: 9
-  completed_plans: 9
-  percent: 10
+  total_plans: 14
+  completed_plans: 20
+  percent: 11
 ---
 
 # Project State
@@ -23,22 +23,22 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** A customer can buy a merchant's product through a safe, backend-enforced checkout (authoritative totals, validated inventory, deterministic mock payment with honest unknown-outcome handling), and the order is correctly visible and actionable to the right merchant — with ownership and authorization enforced server-side throughout.
-**Current focus:** Phase 1.2 planning — Baseline Reconciliation & Firebase Migration
+**Current focus:** Phase 2 — gallery, stores & catalogue
 
 ## Current Position
 
-Phase: Phase 1 complete; next active phase is Phase 1.2 (Baseline Reconciliation & Firebase Migration); Phase 01.1 abandoned by owner decision (historical only)
-Plan: Phase 1 — 9 of 9 complete; Phase 1.2 plans not yet created
-Status: Phase 1.2 not planned
-Last activity: 2026-12-09 -- GSD reconciliation: Phase 1.2 and Phase 3.1 inserted; next work is Phase 1.2 planning
+Phase: 2
+Plan: Not started
+Status: Phase 01.2 shipped — PR #5
+Last activity: 2026-12-09
 
-Progress: [█░░░░░░░░░] 10%
+Progress: [██████░░░░] 64%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 0
+- Total plans completed: 11
 - Average duration: —
 - Total execution time: —
 
@@ -46,7 +46,7 @@ Progress: [█░░░░░░░░░] 10%
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| - | - | - | - |
+| 01.2 | 11 | - | - |
 
 *Updated after each plan completion*
 | Phase 01 P01 | 3min | 3 tasks | 1 files |
@@ -58,6 +58,17 @@ Progress: [█░░░░░░░░░] 10%
 | Phase 01 P07 | 9min | 3 tasks | 18 files |
 | Phase 01 P08 | 12min | 3 tasks | 12 files |
 | Phase 01 P09 | 15min | 3 tasks | 12 files |
+| Phase 01.2 P01 | ~10min | 2 tasks | 3 files |
+| Phase 01.2 P02 | 35min | 2 tasks | 33 files |
+| Phase 01.2 P03 | ~5min | 2 tasks | 15 files |
+| Phase 01.2 P04 | ~35min | 2 tasks | 11 files |
+| Phase 01.2 P05 | ~25min | 2 tasks | 15 files |
+| Phase 01.2 P06 | 35min | 2 tasks | 28 files |
+| Phase 01.2 P07 | ~7min | 2 tasks | 3 files |
+| Phase 01.2 P08 | ~10min | 2 tasks | 8 files |
+| Phase 01.2 P09 | ~25min | 2 tasks | 13 files |
+| Phase 01.2 P10 | ~10min | 2 tasks | 20 files |
+| Phase 01.2 P11 | ~15min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -102,6 +113,18 @@ Recent decisions affecting current work:
 - [Phase 01]: Staged-closure states stay authenticated for restricted completion while only ANONYMIZED identities are denied locally — Owner resolution requires completion/refund access until obligations resolve; the keyed tombstone is checked before provisioning
 - [Phase 01]: CI and local converge on one pnpm run verify:phase-01 gate; generate the Prisma client and run strict typecheck explicitly because pnpm install scripts are disabled — Clean committed snapshot must build and pass without local-only generated artifacts; vp check provides lint only
 - [Phase 01]: Vite+ format debt is recorded in deferred-items.md, not mass-reformatted; the enforced check runs lint with strict typecheck as an explicit API step — Pre-existing formatting differences are out of scope for the integration-proof plan and touch owner-managed files
+- [Phase ?]: [01.2-01] firebase-admin@14.5.1 + firebase-tools@15.37.0 exact pins owner-approved 2026-12-09 per ADR-016 age rule; nothing installed in Plan 01
+- [Phase ?]: [01.2-02] Migration 0002 + FIREBASE_TOKEN_VERIFIER seam landed; interim legacy bridge until Plans 03/05/06
+- [Phase ?]: [01.2-03] Explicit provisioning live: guard read-only (403 provisioning_required/email_not_verified), POST /users/me/provision 201 first/200 repeat race-safe behind checkRevoked+getUser; verify:phase-01 not green until Plans 05/06 rewrite lifecycle/acceptance suites (15 known interim failures)
+- [Phase ?]: 01.2-04: BOOTSTRAP_ADMIN_EMAIL first-boot-only (count>0 early return); AdminAccount row sole admin authority; AdminAuthGuard attaches adminAccount only, checkRevoked fail-closed 503
+- [Phase 01.2]: 01.2-05 local-first deletion: checkRevoked+getUser at service entry before tx (401 revoked / 503 unavailable); one post-commit sync attempt decides 204 ANONYMIZED vs 202 DELETION_PENDING; provider failure never rolls back
+- [Phase 01.2]: 01.2-05 deletion sweep in-process (60s unref interval, single-flight, bootstrap drain, capped backoff+jitter, lease claim); handler local userId only; adapter+sweep in AuthModule; lifecycle 6 interim failures resolved, 9 acceptance remain for 06/07
+- [Phase ?]: 01.2-06: emulator spec proves real Admin SDK (4/4 via emulators:exec); Clerk fully purged from runtime/config/tests, grep gate zero; acceptance behavioral rewrite remains Plan 07 (5 failures)
+- [Phase ?]: 01.2-07: Firebase OpenAPI contract + acceptance role-matrix green
+- [Phase ?]: 01.2-08: docs reconciled to shipped Firebase (Clerk historical, ADR-002 bootstrap-note addendum only, D-04 sequential exception recorded in GIT_WORKFLOW)
+- [Phase 01.2]: 01.2-09 (gap closure HIGH-01 + MEDIUM-04): Compose ships NODE_ENV=development + emulator host (D-16); validateEnv normalized NODE_ENV comparison, service-account shape/project_id check, credential-required rule; verify gate boots Compose to /health/live
+- [Phase 01.2]: 01.2-10 (gap closure HIGH-02 + MEDIUM-01/02/05): ordinary ADMIN capability retired at type/guard/DTO/data layers (migration 0003 deletes ADMIN rows + enum value); AdminAccount is the sole admin authority; one pg_advisory_xact_lock serializes bootstrap/last-admin mutations; bootstrap email only from injected validated AppConfig (D-11 inert semantics unchanged)
+- [Phase 01.2]: 01.2-11 (gap closure HIGH-03 + MEDIUM-03): admin UID on DELETE /users/me gets deliberate 403 FORBIDDEN before any transaction/provider call (admins use Phase 6 flow, D-12); beginDeletion uses bounded 3-attempt whole-transaction P2002 retry (catch outside tx) resolving concurrent orphan deletions idempotently with exactly one transition event; CONFORMITY A3 recorded DISCHARGED via Plan 01.2-10
 
 ### Pending Todos
 
@@ -128,6 +151,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T00:00:00.000Z
-Stopped at: GSD reconciliation complete; next work is Phase 1.2 (Baseline Reconciliation & Firebase Migration) planning
-Resume file: none — begin Phase 1.2 planning from .planning/ROADMAP.md; do not resume the abandoned Phase 01.1
+Last session: 2026-12-09T09:45:45.936Z
+Stopped at: Completed 01.2-11-PLAN.md
+Resume file: None

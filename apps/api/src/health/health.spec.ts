@@ -23,13 +23,12 @@ import { HealthService } from './health.service';
 const VALID_ENV: NodeJS.ProcessEnv = {
   DATABASE_URL: 'postgresql://runtime@db.internal:5432/runtime_db',
   DIRECT_URL: 'postgresql://migration@db.internal:5432/migration_db',
-  CLERK_SECRET_KEY: 'sk_test_runtime_only',
-  CLERK_JWT_KEY: 'jwt_test_key',
-  CLERK_WEB_ORIGIN: 'http://localhost:3000',
-  CLERK_ISSUER: 'https://clerk.example.test',
-  CLERK_AUDIENCE: 'clerk.example.test',
-  ADMIN_EMAILS: 'owner@example.test',
-  TOMBSTONE_SECRET: 'tombstone-hmac-test-secret',
+  FIREBASE_PROJECT_ID: 'demo-ecom-test',
+  CORS_ORIGINS: 'http://localhost:3000',
+  // Satisfies the fail-closed credential rule (MEDIUM-04c); `test` is on
+  // the WR-01 emulator allowlist.
+  NODE_ENV: 'test',
+  FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
 };
 
 // Captured at module load, before any test replaces process.env with a minimal

@@ -44,6 +44,14 @@ docs/<slug>          ─┘
 
 - One GSD phase or one discrete fix per PR. Do not mix refactors, formatting and
   behaviour changes.
+- **Phase 1.2 exception (D-04, owner decision 2026-12-09):** Phase 1.2 uses
+  **sequential per-plan PRs** instead of one PR per phase — one plan per PR on
+  its own `feature/1.2-<slug>` branch with a worktree per plan, <1,000 changed
+  lines per plan (aim 150–400). Plans run sequentially, not in parallel. The
+  agent fixes CI before owner review, cleans up (branch/worktree) after merge,
+  and writes plain-language PR summaries stating what changed, why, how it was
+  verified, and the line count. This exception is scoped explicitly to
+  Phase 1.2; any future parallelism needs a new owner decision.
 - Open the PR when the work is reviewable — not as a progress marker.
 - The description states: what changed, how it was verified (commands actually
   run and their result), known limitations, and any deviation from the phase plan.

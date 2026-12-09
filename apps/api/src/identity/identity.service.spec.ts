@@ -3,11 +3,15 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { UnauthorizedException } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { VerifiedClerkIdentity } from '../common/auth/auth.types';
+import type { VerifiedFirebaseIdentity } from '../common/auth/auth.types';
+import { BadRequestException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../common/database/prisma.service';
-import { IdentityRepository, subjectDigestFor } from './identity.repository';
+import {
+  createFakeFirebaseVerifier,
+  validIdentity,
+} from '../test/fixtures/firebase-verifier.fixture';
+import { IdentityRepository } from './identity.repository';
 import { IdentityService } from './identity.service';
 
 /**
@@ -15,11 +19,6 @@ import { IdentityService } from './identity.service';
  * mocked: a disposable local cluster is provisioned and the committed
  * migration is applied before the service is exercised.
  */
-const TEST_IDENTITY_CONFIG = {
-  adminEmails: ['owner@example.test'],
-  tombstoneSecret: 'test-tombstone-hmac-secret',
-} as const;
-
 interface DisposableCluster {
   readonly url: string;
   stop(): void;
@@ -83,11 +82,10 @@ function provisionLocalCluster(port: number): DisposableCluster {
   };
 }
 
-function identity(overrides: Partial<VerifiedClerkIdentity> = {}): VerifiedClerkIdentity {
+function identity(overrides: Partial<VerifiedFirebaseIdentity> = {}): VerifiedFirebaseIdentity {
   return {
-    clerkUserId: 'sub-default',
+    firebaseUid: 'uid-default',
     email: 'default@example.test',
-    displayName: 'Default',
     emailVerified: true,
     ...overrides,
   };
@@ -108,22 +106,29 @@ beforeAll(async () => {
       throw new Error(`Committed migration is missing: ${migrationPath}`);
     }
     run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, databaseUrl]);
+    const migration2Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0002_firebase_identity/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration2Path, databaseUrl]);
+    const migration3Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0003_remove_ordinary_admin_capability/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration3Path, databaseUrl]);
   }
 
   // beforeAll runs before the shared setup file's per-test defaults, so set
   // every required variable explicitly before constructing PrismaService.
   process.env['DATABASE_URL'] = databaseUrl;
   process.env['DIRECT_URL'] = databaseUrl;
-  process.env['CLERK_SECRET_KEY'] = 'sk_test_placeholder';
-  process.env['CLERK_JWT_KEY'] = 'jwt_test_placeholder';
-  process.env['CLERK_WEB_ORIGIN'] = 'http://localhost:3000';
-  process.env['CLERK_ISSUER'] = 'https://clerk.example.test';
-  process.env['CLERK_AUDIENCE'] = 'clerk.example.test';
-  process.env['ADMIN_EMAILS'] = 'owner@example.test';
-  process.env['TOMBSTONE_SECRET'] = 'test-tombstone-hmac-secret';
+  process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
+  process.env['CORS_ORIGINS'] = 'http://localhost:3000';
+  // Emulator host satisfies the fail-closed credential rule (MEDIUM-04c).
+  process.env['FIREBASE_AUTH_EMULATOR_HOST'] = '127.0.0.1:9099';
   prisma = new PrismaService();
   await prisma.onModuleInit();
-  service = new IdentityService(new IdentityRepository(prisma), TEST_IDENTITY_CONFIG);
+  service = new IdentityService(new IdentityRepository(prisma));
 });
 
 afterAll(async () => {
@@ -134,171 +139,278 @@ afterAll(async () => {
 beforeEach(async () => {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE lifecycle_events, orders, stores, user_capabilities, ' +
-      'identity_tombstones, gallery_assets, users RESTART IDENTITY',
+      'pending_deletions, admin_accounts, gallery_assets, users RESTART IDENTITY',
   );
 });
 
-describe('IdentityService.resolveVerifiedIdentity (real PostgreSQL)', () => {
-  it('creates exactly one local user and one customer baseline under concurrent first requests', async () => {
-    const verified = identity({
-      clerkUserId: 'sub-race-1',
-      email: 'race@example.test',
-      displayName: 'Race',
-    });
+describe('IdentityService.resolveVerifiedIdentity — read-only (real PostgreSQL)', () => {
+  it('returns null and creates no row for a verified-but-unprovisioned identity', async () => {
+    const verified = identity({ firebaseUid: 'uid-ghost-1' });
+    const result = await service.resolveVerifiedIdentity({ identity: verified });
+    expect(result.user).toBeNull();
+    expect(result.created).toBe(false);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-ghost-1' } })).toBe(0);
+  });
+
+  it('creates nothing under concurrent resolution of an unprovisioned identity', async () => {
+    const verified = identity({ firebaseUid: 'uid-ghost-race' });
     const results = await Promise.all(
       Array.from({ length: 8 }, () => service.resolveVerifiedIdentity({ identity: verified })),
     );
-
-    const users = await prisma.user.findMany({
-      where: { clerkSubject: verified.clerkUserId },
-      select: { id: true, capabilities: { select: { capability: true } } },
-    });
-    expect(users).toHaveLength(1);
-    expect(new Set(results.map((result) => result.user.id)).size).toBe(1);
-    expect(results.filter((result) => result.created)).toHaveLength(1);
-    expect(users[0]?.capabilities.map((row) => row.capability)).toEqual(['CUSTOMER']);
+    expect(results.every((result) => result.user === null)).toBe(true);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-ghost-race' } })).toBe(0);
   });
 
-  it('grants admin on first create only for a verified allowlisted email', async () => {
-    const admin = await service.resolveVerifiedIdentity({
-      identity: identity({
-        clerkUserId: 'sub-admin-1',
-        email: ' OWNER@Example.test ',
-        displayName: 'Owner',
-        emailVerified: true,
-      }),
-    });
-    expect(admin.user.capabilities).toEqual(['CUSTOMER', 'ADMIN']);
-
-    const unverified = await service.resolveVerifiedIdentity({
-      identity: identity({
-        clerkUserId: 'sub-admin-2',
-        email: 'owner@example.test',
-        displayName: 'Unverified',
-        emailVerified: false,
-      }),
-    });
-    expect(unverified.user.capabilities).toEqual(['CUSTOMER']);
-
-    const nonMatching = await service.resolveVerifiedIdentity({
-      identity: identity({
-        clerkUserId: 'sub-admin-3',
-        email: 'other@example.test',
-        displayName: 'Other',
-        emailVerified: true,
-      }),
-    });
-    expect(nonMatching.user.capabilities).toEqual(['CUSTOMER']);
-  });
-
-  it('refreshes local profile copies but never grants or revokes admin on later requests', async () => {
-    const plain = await service.resolveVerifiedIdentity({
-      identity: identity({
-        clerkUserId: 'sub-refresh-1',
-        email: 'plain@example.test',
-        displayName: 'Plain',
-      }),
-    });
-    expect(plain.user.capabilities).not.toContain('ADMIN');
-
-    const promotedByEmail = await service.resolveVerifiedIdentity({
-      identity: identity({
-        clerkUserId: 'sub-refresh-1',
-        email: 'owner@example.test',
-        displayName: 'Renamed',
-      }),
-    });
-    expect(promotedByEmail.created).toBe(false);
-    expect(promotedByEmail.user.email).toBe('owner@example.test');
-    expect(promotedByEmail.user.displayName).toBe('Renamed');
-    expect(promotedByEmail.user.capabilities).not.toContain('ADMIN');
-
-    const admin = await service.resolveVerifiedIdentity({
-      identity: identity({
-        clerkUserId: 'sub-refresh-2',
-        email: 'owner@example.test',
-        displayName: 'Admin',
-      }),
-    });
-    await service.resolveVerifiedIdentity({
-      identity: identity({
-        clerkUserId: 'sub-refresh-2',
-        email: 'changed@example.test',
-        displayName: 'Admin Renamed',
-      }),
-    });
-    const capabilities = await prisma.userCapability.findMany({
-      where: { userId: admin.user.id },
-      select: { capability: true },
-    });
-    expect(capabilities.map((row) => row.capability)).toContain('ADMIN');
-
-    await service.revokeCapability(admin.user.id, 'ADMIN');
-    expect(
-      (await prisma.userCapability.findMany({
-        where: { userId: admin.user.id, capability: 'ADMIN' },
-        select: { capability: true },
-      })),
-    ).toHaveLength(0);
-
-    await service.grantCapability(admin.user.id, 'ADMIN');
-    expect(
-      (await prisma.userCapability.findMany({
-        where: { userId: admin.user.id, capability: 'ADMIN' },
-        select: { capability: true },
-      })),
-    ).toHaveLength(1);
-  });
-
-  it('denies a tombstoned subject before provisioning and stores no raw subject in the tombstone', async () => {
-    const subject = 'sub-deleted-1';
-    const digest = subjectDigestFor(subject, TEST_IDENTITY_CONFIG.tombstoneSecret);
-    await prisma.identityTombstone.create({ data: { subjectDigest: digest } });
-
-    await expect(
-      service.resolveVerifiedIdentity({
-        identity: identity({
-          clerkUserId: subject,
-          email: 'deleted@example.test',
-          displayName: 'Deleted',
-        }),
-      }),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
-
-    expect(await prisma.user.count({ where: { clerkSubject: subject } })).toBe(0);
-    const columns = await prisma.$queryRaw<Array<{ column_name: string }>>`
-      SELECT column_name FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'identity_tombstones'
-    `;
-    const names = columns.map((row) => row.column_name);
-    expect(names).toContain('subject_digest');
-    expect(names.some((name) => name.includes('email'))).toBe(false);
-    expect(names).not.toContain('clerk_subject');
-  });
-
-  it('accepts NULL profile columns for anonymization while live accounts are populated', async () => {
-    const live = await service.resolveVerifiedIdentity({
-      identity: identity({
-        clerkUserId: 'sub-live-1',
-        email: 'live@example.test',
-        displayName: 'Live',
-      }),
-    });
-    expect(typeof live.user.email).toBe('string');
-    expect(typeof live.user.displayName).toBe('string');
-
-    // The D-07 path clears PII while retaining the stable user id.
-    const anonymized = await prisma.user.create({
+  it('returns the stored local user without refreshing profile copies on read', async () => {
+    const seeded = await prisma.user.create({
       data: {
-        clerkSubject: null,
+        firebaseUid: 'uid-existing-1',
+        email: 'stored@example.test',
+        displayName: 'Stored Name',
+        capabilities: { create: [{ capability: 'CUSTOMER' }] },
+      },
+      select: { id: true },
+    });
+    const result = await service.resolveVerifiedIdentity({
+      identity: identity({
+        firebaseUid: 'uid-existing-1',
+        email: 'changed-claim@example.test',
+      }),
+    });
+    expect(result.user?.id).toBe(seeded.id);
+    expect(result.user?.email).toBe('stored@example.test');
+    expect(result.user?.displayName).toBe('Stored Name');
+    const row = await prisma.user.findUniqueOrThrow({ where: { id: seeded.id } });
+    expect(row.email).toBe('stored@example.test');
+    expect(row.displayName).toBe('Stored Name');
+  });
+
+  it('returns a DELETION_PENDING local user for guard denial (never provisions over it)', async () => {
+    await prisma.user.create({
+      data: {
+        firebaseUid: 'uid-pending-1',
         email: null,
         displayName: null,
-        lifecycleStatus: 'ANONYMIZED',
+        lifecycleStatus: 'DELETION_PENDING',
       },
-      select: { id: true, email: true, displayName: true },
     });
-    expect(anonymized.email).toBeNull();
-    expect(anonymized.displayName).toBeNull();
-    expect(anonymized.id).toBeTruthy();
+    const result = await service.resolveVerifiedIdentity({
+      identity: identity({ firebaseUid: 'uid-pending-1', email: 'pending@example.test' }),
+    });
+    expect(result.user?.lifecycleStatus).toBe('DELETION_PENDING');
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-pending-1' } })).toBe(1);
+  });
+
+  it('provisions exactly one row for a verified identity and returns the minimal profile', async () => {
+    const verifier = createFakeFirebaseVerifier({
+      tokens: {
+        'provision-token': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-prov-1', email: 'prov@example.test' }),
+        },
+      },
+      users: {
+        'uid-prov-1': {
+          uid: 'uid-prov-1',
+          email: 'prov@example.test',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    const result = await service.provision(
+      { token: 'provision-token', displayName: '  Provisioned User  ' },
+      verifier,
+    );
+    expect(result.created).toBe(true);
+    expect(result.profile.email).toBe('prov@example.test');
+    expect(result.profile.displayName).toBe('Provisioned User');
+    expect(result.profile.capabilities).toEqual(['CUSTOMER']);
+    expect(result.profile.id).toBeTruthy();
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-prov-1' } })).toBe(1);
+    expect(verifier.verifyCalls).toContainEqual({ token: 'provision-token', checkRevoked: true });
+  });
+
+  it('repeat and concurrent provisioning return the existing profile with exactly one row', async () => {
+    const verifier = createFakeFirebaseVerifier({
+      tokens: {
+        'provision-token': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-prov-2', email: 'prov2@example.test' }),
+        },
+      },
+      users: {
+        'uid-prov-2': {
+          uid: 'uid-prov-2',
+          email: 'prov2@example.test',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    const input = { token: 'provision-token', displayName: 'Race User' };
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => service.provision(input, verifier)),
+    );
+    expect(new Set(results.map((result) => result.profile.id)).size).toBe(1);
+    expect(results.filter((result) => result.created)).toHaveLength(1);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-prov-2' } })).toBe(1);
+
+    const repeat = await service.provision(input, verifier);
+    expect(repeat.created).toBe(false);
+    expect(repeat.profile.id).toBe(results[0]?.profile.id);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-prov-2' } })).toBe(1);
+  });
+
+  it('IN-04: rejects a getUser result whose uid or email disagrees with the token identity', async () => {
+    const mismatchedUid = createFakeFirebaseVerifier({
+      tokens: {
+        't-uid': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-token', email: 'token@example.test' }),
+        },
+      },
+      users: {
+        'uid-token': {
+          uid: 'uid-someone-else',
+          email: 'token@example.test',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    await expect(
+      service.provision({ token: 't-uid', displayName: 'Mismatch' }, mismatchedUid),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-token' } })).toBe(0);
+
+    const mismatchedEmail = createFakeFirebaseVerifier({
+      tokens: {
+        't-email': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-token-2', email: 'token@example.test' }),
+        },
+      },
+      users: {
+        'uid-token-2': {
+          uid: 'uid-token-2',
+          email: 'other@example.test',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    await expect(
+      service.provision({ token: 't-email', displayName: 'Mismatch' }, mismatchedEmail),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-token-2' } })).toBe(0);
+
+    // Case/whitespace-only differences normalize away and provision fine.
+    const equivalentEmail = createFakeFirebaseVerifier({
+      tokens: {
+        't-case': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-token-3', email: 'Token@Example.Test' }),
+        },
+      },
+      users: {
+        'uid-token-3': {
+          uid: 'uid-token-3',
+          email: ' token@example.test ',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    const result = await service.provision(
+      { token: 't-case', displayName: 'Equivalent' },
+      equivalentEmail,
+    );
+    expect(result.created).toBe(true);
+    expect(result.profile.email).toBe('token@example.test');
+  });
+
+  it('rejects unverified email, admin UID, pending deletion, missing user, outage and blank name', async () => {
+    const makeVerifier = (
+      uid: string,
+      overrides: Partial<import('../common/auth/auth.types').VerifiedFirebaseIdentity> = {},
+      tokenKind: 'valid' | 'unavailable-when-checked' = 'valid',
+      includeUser = true,
+    ) =>
+      createFakeFirebaseVerifier({
+        tokens: {
+          't': {
+            kind: tokenKind,
+            identity: validIdentity({ firebaseUid: uid, email: `${uid}@example.test`, ...overrides }),
+          } as never,
+        },
+        users: includeUser
+          ? { [uid]: { uid, email: `${uid}@example.test`, emailVerified: true, disabled: false } }
+          : {},
+      });
+
+    await expect(
+      service.provision(
+        { token: 't', displayName: 'Nope' },
+        makeVerifier('uid-unverified', { emailVerified: false }),
+      ),
+    ).rejects.toMatchObject({ message: 'email_not_verified' });
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-unverified' } })).toBe(0);
+
+    await prisma.adminAccount.create({
+      data: { firebaseUid: 'uid-adminacct', email: 'adminacct@example.test' },
+    });
+    await expect(
+      service.provision({ token: 't', displayName: 'Admin' }, makeVerifier('uid-adminacct')),
+    ).rejects.toMatchObject({ message: 'provisioning_required' });
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-adminacct' } })).toBe(0);
+
+    const pending = await prisma.user.create({
+      data: { firebaseUid: 'uid-pending-prov', lifecycleStatus: 'DELETION_PENDING' },
+      select: { id: true },
+    });
+    await prisma.pendingDeletion.create({ data: { userId: pending.id } });
+    await expect(
+      service.provision({ token: 't', displayName: 'Pending' }, makeVerifier('uid-pending-prov')),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    await expect(
+      service.provision(
+        { token: 't', displayName: 'Ghost' },
+        makeVerifier('uid-missing', {}, 'valid', false),
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-missing' } })).toBe(0);
+
+    await expect(
+      service.provision(
+        { token: 't', displayName: 'Down' },
+        makeVerifier('uid-down', {}, 'unavailable-when-checked'),
+      ),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-down' } })).toBe(0);
+
+    await expect(
+      service.provision({ token: 't', displayName: '   ' }, makeVerifier('uid-blank')),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-blank' } })).toBe(0);
+    expect(ForbiddenException).toBeDefined();
+  });
+
+  it('grant/revoke capability still operate on an explicitly seeded user', async () => {
+    const seeded = await prisma.user.create({
+      data: {
+        firebaseUid: 'uid-caps-1',
+        email: 'caps@example.test',
+        displayName: 'Caps',
+        capabilities: { create: [{ capability: 'CUSTOMER' }] },
+      },
+      select: { id: true },
+    });
+    await service.grantCapability(seeded.id, 'MERCHANT');
+    await service.revokeCapability(seeded.id, 'MERCHANT');
+    const capabilities = await prisma.userCapability.findMany({ where: { userId: seeded.id } });
+    expect(capabilities.map((row) => row.capability)).toEqual(['CUSTOMER']);
   });
 });
+

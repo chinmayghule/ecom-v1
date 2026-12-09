@@ -13,10 +13,11 @@ A customer can discover a merchant's product, buy it through a safe, backend-enf
 ### Validated
 
 - Platform foundation from Phase 1: server-side validation, authorization and ownership enforcement, Pino structured logging + health endpoints, Docker/Compose and GitHub Actions CI (OPS-01, OPS-03, OPS-05 in REQUIREMENTS.md).
+- Firebase identity backend from Phase 1.2 (AUTH-01..06, backend scope): Firebase Admin SDK token verification, explicit fail-closed provisioning, separate `AdminAccount` authority, hybrid revocation, local-first deletion with durable provider cleanup; Clerk removed from runtime/config/tests. Validated in Phase 1.2: Baseline Reconciliation & Firebase Migration (11/11 plans, verification 9/9). Web sign-in presentation remains Phase 5.
 
 ### Active
 
-- [ ] Customer registration/sign-in via Firebase Authentication with required display name (target provider; the Phase 1 implementation used Clerk as evidence only)
+- [ ] Customer registration/sign-in presentation via Firebase Authentication with required display name (backend identity delivered in Phase 1.2; browser UI is Phase 5)
 - [ ] Public storefront, catalogue, product details and basic discovery (search, sort, filter)
 - [ ] Authenticated persistent customer cart (no guest carts, no merge)
 - [ ] Checkout with backend-derived totals (items + ₹40 flat shipping, free ≥ ₹500) and deterministic mock payment
@@ -128,4 +129,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-09 — stale greenfield/hosting statements corrected; AUTH status aligned with Phase 1.2 (Baseline Reconciliation & Firebase Migration pending); NOTIF-01..05 recorded for Stage 1 in-app notifications; U-19, U-20, notification-retention and single-admin-recovery decisions recorded; settled ADR outcomes marked.*
+*Last updated: 2026-12-09 — Phase 1.2 complete (11/11 plans, verification 9/9): Firebase identity backend validated (AUTH-01..06 backend scope), Clerk removed; NOTIF-01..05 recorded for Stage 1 in-app notifications; U-19, U-20, notification-retention and single-admin-recovery decisions recorded; settled ADR outcomes marked.*

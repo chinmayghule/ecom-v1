@@ -8,7 +8,10 @@ services:
       POSTGRES_PASSWORD: ecom_local_dev
       POSTGRES_DB: ecom_dev
     ports:
-      - "5432:5432"
+      # Host port is parametrized so the verify gate's Compose-boot smoke can
+      # publish PostgreSQL on a free host port in CI, where a service
+      # container already binds 5432. Default remains 5432 for local dev.
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,16 +27,14 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       DATABASE_URL: postgresql://ecom:ecom_local_dev@postgres:5432/ecom_dev
       DIRECT_URL: postgresql://ecom:ecom_local_dev@postgres:5432/ecom_dev
-      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-sk_test_local_placeholder}
-      CLERK_JWT_KEY: ${CLERK_JWT_KEY:-local_dev_jwt_key_placeholder}
-      CLERK_WEB_ORIGIN: ${CLERK_WEB_ORIGIN:-http://localhost:3000}
-      CLERK_ISSUER: ${CLERK_ISSUER:-https://clerk.example.test}
-      CLERK_AUDIENCE: ${CLERK_AUDIENCE:-clerk.example.test}
-      ADMIN_EMAILS: ${ADMIN_EMAILS:-owner@example.test}
-      TOMBSTONE_SECRET: ${TOMBSTONE_SECRET:-local_dev_tombstone_secret_change_me}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-demo-ecom-test}
+      # Local-only Compose stack (development): the emulator runs on the host
+      # and is unreachable in production, where credentials are required.
+      FIREBASE_AUTH_EMULATOR_HOST: ${FIREBASE_AUTH_EMULATOR_HOST:-host.docker.internal:9099}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
     ports:
       - "3000:3000"
     depends_on:

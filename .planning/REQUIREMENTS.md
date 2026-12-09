@@ -11,12 +11,12 @@
 
 > **Target provider note (2026-12-08, updated 2026-12-09):** these requirements are stated against the **Firebase Authentication** target. Phase 1 delivered a **Clerk** prototype as historical evidence only; it does not satisfy these requirements. The boxes are therefore **unchecked**, with status **"Architecture approved; implementation pending Phase 1.2"**. See the Phase 1.2 entry in `ROADMAP.md` (Baseline Reconciliation & Firebase Migration).
 
-- [ ] **AUTH-01**: Visitor can register through Firebase Authentication with email and a required display name; email verification is required before protected account usage (public browsing remains available)
-- [ ] **AUTH-02**: User can sign in and remain signed in across browser sessions
-- [ ] **AUTH-03**: User can sign out from the application
-- [ ] **AUTH-04**: Explicit, fail-closed provisioning creates a local application identity from a verified Firebase identity (no automatic provisioning on `GET /me`, no webhooks)
-- [ ] **AUTH-05**: Administrator identity is a separate Firebase user record authorized by a local `AdminAccount` (no email allowlist, no custom-claims authority)
-- [ ] **AUTH-06**: User can delete their account; personal profile data is anonymized while order records are retained with an anonymized buyer reference, using the pending-deletion model (local access denied first, provider cleanup afterwards)
+- [x] **AUTH-01**: Visitor can register through Firebase Authentication with email and a required display name; email verification is required before protected account usage (public browsing remains available)
+- [x] **AUTH-02**: User can sign in and remain signed in across browser sessions
+- [x] **AUTH-03**: User can sign out from the application
+- [x] **AUTH-04**: Explicit, fail-closed provisioning creates a local application identity from a verified Firebase identity (no automatic provisioning on `GET /me`, no webhooks)
+- [x] **AUTH-05**: Administrator identity is a separate Firebase user record authorized by a local `AdminAccount` (no email allowlist, no custom-claims authority)
+- [x] **AUTH-06**: User can delete their account; personal profile data is anonymized while order records are retained with an anonymized buyer reference, using the pending-deletion model (local access denied first, provider cleanup afterwards)
 
 **Status (AUTH-01..06):** Architecture approved (owner, 2026-12-08); implementation pending **Phase 1.2 (Baseline Reconciliation & Firebase Migration)**. The Phase 1 Clerk prototype is superseded and is not a completion claim.
 

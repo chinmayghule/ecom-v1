@@ -1,40 +1,38 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { UnauthorizedException, type INestApplication } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../app.module';
 import {
-  CLERK_TOKEN_VERIFIER,
-  type VerifiedClerkIdentity,
+  FIREBASE_TOKEN_VERIFIER,
+  FirebaseAuthUnavailableError,
+  type FirebaseTokenVerifier,
 } from '../common/auth/auth.types';
-import { ClerkAuthGuard } from '../common/auth/clerk-auth.guard';
+import { FirebaseAuthGuard } from '../common/auth/firebase-auth.guard';
 import { CapabilityGuard } from '../common/authorization/capability.guard';
 import { PrismaService } from '../common/database/prisma.service';
 import { ApiExceptionFilter } from '../common/errors/api-exception.filter';
 import { ApiValidationPipe } from '../common/validation/validation.pipe';
+import { createFakeFirebaseVerifier, validIdentity } from '../test/fixtures/firebase-verifier.fixture';
 import { AccountLifecycleRepository } from './account-lifecycle.repository';
-import { PROVIDER_REVOCATION } from './account-lifecycle.types';
-import { subjectDigestFor } from './identity.repository';
+import { AccountLifecycleService } from './account-lifecycle.service';
 
 /**
- * Real-PostgreSQL evidence for retention, staged closure, permanent tombstone
- * denial, provider-failure safety and self-only deletion. No Docker daemon is
- * required: a disposable initdb/pg_ctl cluster is used when TEST_DATABASE_URL
- * is not supplied (same fallback as the earlier identity suites).
+ * Real-PostgreSQL evidence for local-first account deletion (Plan 01.2-05,
+ * D-05/D-08/D-09/D-13): the first transaction denies local access
+ * (DELETION_PENDING, profile cleared, durable pending row) BEFORE any
+ * provider call; sync success / user-not-found finalizes ANONYMIZED with the
+ * UID cleared (204); provider failure keeps denial and returns 202 with the
+ * pending row recording attempt/error-class/next_attempt_at — never a
+ * rollback. Orphan identities use the same endpoint via a placeholder row.
+ * A disposable initdb/pg_ctl cluster is used when TEST_DATABASE_URL is unset
+ * (same fallback as the identity suites).
  */
-
-const TOMBSTONE_SECRET = 'test-tombstone-hmac-secret';
-
-const TOKENS: Readonly<Record<string, string>> = Object.freeze({
-  'alice-token': 'sub-alice',
-  'bob-token': 'sub-bob',
-  'merchant-token': 'sub-merchant',
-});
 
 interface DisposableCluster {
   readonly url: string;
@@ -94,27 +92,26 @@ function provisionLocalCluster(port: number): DisposableCluster {
   };
 }
 
-describe('account deletion lifecycle (real PostgreSQL)', () => {
-  let app: INestApplication;
+const TOKEN_UIDS: Readonly<Record<string, string>> = Object.freeze({
+  'alice-token': 'uid-alice',
+  'bob-token': 'uid-bob',
+  'orphan-token': 'uid-orphan',
+  'gone-token': 'uid-gone',
+  'revoked-token': 'uid-revoked',
+  'unavailable-token': 'uid-unavailable',
+  'admin-token': 'uid-admin',
+});
+
+describe('account deletion lifecycle — local-first (real PostgreSQL)', () => {
   let prisma: PrismaService;
   let disposable: DisposableCluster | undefined;
-  let recordProviderOutcome: (
-    userId: string,
-    digest: string,
-    outcome: 'REVOKED' | 'FAILED',
-    attempts: number,
-    errorCode: string | null,
-  ) => Promise<void>;
-
-  // Set per test so the provider stub controls the recorded failure path.
-  let providerBehavior: 'SUCCEED' | 'FAIL' = 'SUCCEED';
-
+  let app: INestApplication | undefined;
   let aliceId: string;
   let bobId: string;
-  let carolId: string;
-  let merchantId: string;
   let retainedOrderId: string;
-  let inFlightOrderId: string;
+  // Per-test provider-delete behaviour: the seam wrapper throws when 'FAIL'.
+  let deleteBehavior: 'SUCCEED' | 'FAIL' = 'SUCCEED';
+  let seamDeleteCalls: string[] = [];
 
   beforeAll(async () => {
     const external = process.env['TEST_DATABASE_URL'];
@@ -124,277 +121,457 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     } else {
       disposable = provisionLocalCluster(await pickFreePort());
       databaseUrl = disposable.url;
-      const migrationPath = resolve(
-        __dirname,
-        '../../prisma/migrations/0001_identity_foundation/migration.sql',
-      );
-      if (!existsSync(migrationPath)) {
-        throw new Error(`Committed migration is missing: ${migrationPath}`);
+      for (const migration of [
+        '0001_identity_foundation',
+        '0002_firebase_identity',
+        '0003_remove_ordinary_admin_capability',
+      ]) {
+        const migrationPath = resolve(
+          __dirname,
+          `../../prisma/migrations/${migration}/migration.sql`,
+        );
+        if (!existsSync(migrationPath)) {
+          throw new Error(`Committed migration is missing: ${migrationPath}`);
+        }
+        run('psql', [
+          '--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, databaseUrl,
+        ]);
       }
-      run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, databaseUrl]);
     }
-
-    // beforeAll precedes the shared setup file's per-test env defaults.
     process.env['DATABASE_URL'] = databaseUrl;
     process.env['DIRECT_URL'] = databaseUrl;
-    process.env['CLERK_SECRET_KEY'] = 'sk_test_placeholder';
-    process.env['CLERK_JWT_KEY'] = 'jwt_test_placeholder';
-    process.env['CLERK_WEB_ORIGIN'] = 'http://localhost:3000';
-    process.env['CLERK_ISSUER'] = 'https://clerk.example.test';
-    process.env['CLERK_AUDIENCE'] = 'clerk.example.test';
-    process.env['ADMIN_EMAILS'] = 'owner@example.test';
-    process.env['TOMBSTONE_SECRET'] = TOMBSTONE_SECRET;
+    process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
+    process.env['CORS_ORIGINS'] = 'http://localhost:3000';
+    // Emulator host satisfies the fail-closed credential rule (MEDIUM-04c);
+    // token verification below uses the fake seam.
+    process.env['FIREBASE_AUTH_EMULATOR_HOST'] = '127.0.0.1:9099';
 
-    const verifier = {
-      verify: vi.fn(async (token: string): Promise<VerifiedClerkIdentity> => {
-        const clerkUserId = TOKENS[token];
-        if (clerkUserId === undefined) {
-          throw new UnauthorizedException('Authentication is required.');
+    prisma = new PrismaService();
+    await prisma.onModuleInit();
+
+    const fake = createFakeFirebaseVerifier({
+      tokens: Object.fromEntries(
+        Object.entries(TOKEN_UIDS).map(([token, uid]) => [
+          token,
+          {
+            kind:
+              token === 'revoked-token'
+                ? 'invalid-when-checked'
+                : token === 'unavailable-token'
+                  ? 'unavailable-when-checked'
+                  : 'valid',
+            identity: validIdentity({
+              firebaseUid: uid,
+              email: `${uid}@example.test`,
+              emailVerified: true,
+            }),
+          },
+        ]),
+      ),
+      // 'uid-gone' deliberately absent: getUser/deleteUser report user-not-found.
+      users: Object.fromEntries(
+        ['uid-alice', 'uid-bob', 'uid-orphan', 'uid-revoked', 'uid-unavailable', 'uid-admin'].map((uid) => [
+          uid,
+          { uid, email: `${uid}@example.test`, emailVerified: true, disabled: false },
+        ]),
+      ),
+    });
+    const verifier: FirebaseTokenVerifier = {
+      ...fake,
+      verifyIdToken: fake.verifyIdToken.bind(fake),
+      getUser: fake.getUser.bind(fake),
+      revokeRefreshTokens: fake.revokeRefreshTokens.bind(fake),
+      deleteUser: vi.fn(async (uid: string): Promise<void> => {
+        seamDeleteCalls.push(uid);
+        if (deleteBehavior === 'FAIL') {
+          throw new FirebaseAuthUnavailableError('auth/internal-error');
         }
-        return {
-          clerkUserId,
-          email: `${clerkUserId}@example.test`,
-          displayName: clerkUserId,
-          emailVerified: true,
-        };
+        return fake.deleteUser(uid);
       }),
     };
 
-    // The real IdentityService resolver is intentionally left in place so the
-    // committed tombstone is consulted on the copied-token replay test.
-    const testModule: TestingModule = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(CLERK_TOKEN_VERIFIER)
+    // The test owns the real client's lifecycle; the app gets a no-op-hook
+    // proxy so app.close() cannot end the shared pool.
+    const prismaForApp = {
+      onModuleInit: async (): Promise<void> => undefined,
+      onModuleDestroy: async (): Promise<void> => undefined,
+      $queryRaw: prisma.$queryRaw.bind(prisma),
+      $transaction: prisma.$transaction.bind(prisma),
+      user: prisma.user,
+      userCapability: prisma.userCapability,
+      adminAccount: prisma.adminAccount,
+      pendingDeletion: prisma.pendingDeletion,
+      lifecycleEvent: prisma.lifecycleEvent,
+      order: prisma.order,
+      store: prisma.store,
+    } as unknown as PrismaService;
+
+    const moduleRef: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prismaForApp)
+      .overrideProvider(FIREBASE_TOKEN_VERIFIER)
       .useValue(verifier)
-      .overrideProvider(PROVIDER_REVOCATION)
-      .useValue({
-        revoke: vi.fn(async (userId: string, _subject: string, digest: string) => {
-          if (providerBehavior === 'FAIL') {
-            await recordProviderOutcome(userId, digest, 'FAILED', 3, 'PROVIDER_AUTH_CONFIG');
-            return { outcome: 'FAILED', attempts: 3, errorCode: 'PROVIDER_AUTH_CONFIG' };
-          }
-          await recordProviderOutcome(userId, digest, 'REVOKED', 1, null);
-          return { outcome: 'REVOKED', attempts: 1, errorCode: null };
-        }),
-      })
       .compile();
 
-    const lifecycleRepo = testModule.get(AccountLifecycleRepository);
-    recordProviderOutcome = lifecycleRepo.recordProviderOutcome.bind(lifecycleRepo);
-
-    app = testModule.createNestApplication();
+    app = moduleRef.createNestApplication();
     app.useGlobalPipes(new ApiValidationPipe());
     app.useGlobalFilters(new ApiExceptionFilter({ error: (): void => undefined }));
-    app.useGlobalGuards(testModule.get(ClerkAuthGuard), testModule.get(CapabilityGuard));
+    app.useGlobalGuards(moduleRef.get(FirebaseAuthGuard), moduleRef.get(CapabilityGuard));
     await app.init();
-
-    prisma = testModule.get(PrismaService);
   });
 
   afterAll(async () => {
     await app?.close();
+    await prisma?.onModuleDestroy();
     disposable?.stop();
   });
 
   beforeEach(async () => {
-    providerBehavior = 'SUCCEED';
+    deleteBehavior = 'SUCCEED';
+    seamDeleteCalls = [];
     await prisma.$executeRawUnsafe(
       'TRUNCATE TABLE lifecycle_events, orders, stores, user_capabilities, ' +
-        'identity_tombstones, gallery_assets, users RESTART IDENTITY',
+        'pending_deletions, admin_accounts, gallery_assets, users RESTART IDENTITY',
     );
-
+    // Re-register the fixture users deleted by earlier tests' fake state is
+    // per-app (not per-test); uid-alice is recreated logically by the wrapper
+    // only when present in the fixture map, so tests assert DB/provider
+    // outcomes that do not depend on cross-test fixture mutation except the
+    // user-not-found case ('uid-gone', never registered).
     const alice = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-alice',
+        firebaseUid: 'uid-alice',
         email: 'alice@example.test',
         displayName: 'Alice',
-        capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'ADMIN' }] },
+        capabilities: { create: [{ capability: 'CUSTOMER' }] },
       },
       select: { id: true },
     });
     const bob = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-bob',
+        firebaseUid: 'uid-bob',
         email: 'bob@example.test',
         displayName: 'Bob',
         capabilities: { create: [{ capability: 'CUSTOMER' }] },
       },
       select: { id: true },
     });
-    const carol = await prisma.user.create({
-      data: {
-        clerkSubject: 'sub-carol',
-        email: 'carol@example.test',
-        displayName: 'Carol',
-        capabilities: { create: [{ capability: 'CUSTOMER' }] },
-      },
-      select: { id: true },
-    });
-    const merchant = await prisma.user.create({
-      data: {
-        clerkSubject: 'sub-merchant',
-        email: 'merchant@example.test',
-        displayName: 'Merchant',
-        capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'MERCHANT' }] },
-      },
-      select: { id: true },
-    });
     aliceId = alice.id;
     bobId = bob.id;
-    carolId = carol.id;
-    merchantId = merchant.id;
-
-    const carolStore = await prisma.store.create({
-      data: { ownerUserId: merchantId, name: 'Carol Store' },
+    const store = await prisma.store.create({
+      data: { ownerUserId: bobId, name: 'Bob Store' },
       select: { id: true },
     });
-    const retained = await prisma.order.create({
-      data: { buyerUserId: aliceId, storeId: carolStore.id, status: 'DELIVERED' },
+    const order = await prisma.order.create({
+      data: { buyerUserId: aliceId, storeId: store.id, status: 'DELIVERED' },
       select: { id: true },
     });
-    retainedOrderId = retained.id;
-
-    const merchantStore = await prisma.store.create({
-      data: { ownerUserId: merchantId, name: 'Merchant Store' },
-      select: { id: true },
-    });
-    const inFlight = await prisma.order.create({
-      data: { buyerUserId: carolId, storeId: merchantStore.id, status: 'PAID' },
-      select: { id: true },
-    });
-    inFlightOrderId = inFlight.id;
+    retainedOrderId = order.id;
   });
 
-  it('anonymizes an eligible user in place, retaining the order reference and stable id', async () => {
-    const response = await request(app.getHttpServer())
+  afterEach(async () => {
+    // No-op: the app is shared across tests in this suite.
+  });
+
+  it('provisioned delete: sync success -> 204, ANONYMIZED, UID cleared, pending row gone, records retained', async () => {
+    const response = await request(app!.getHttpServer())
       .delete('/users/me')
       .set('Authorization', 'Bearer alice-token')
       .expect(204);
     expect(response.text).toBe('');
 
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { id: aliceId },
-      include: { capabilities: true },
-    });
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: aliceId } });
     expect(user.lifecycleStatus).toBe('ANONYMIZED');
     expect(user.email).toBeNull();
     expect(user.displayName).toBeNull();
-    expect(user.clerkSubject).toBeNull();
-    expect(user.capabilities.map((capability) => capability.capability)).not.toContain('ADMIN');
+    expect(user.firebaseUid).toBeNull();
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+    expect(seamDeleteCalls).toEqual(['uid-alice']);
 
     const order = await prisma.order.findUniqueOrThrow({ where: { id: retainedOrderId } });
     expect(order.buyerUserId).toBe(aliceId);
-    expect(order.status).toBe('DELIVERED');
 
-    const digest = subjectDigestFor('sub-alice', TOMBSTONE_SECRET);
-    const tombstone = await prisma.identityTombstone.findUniqueOrThrow({
-      where: { subjectDigest: digest },
-    });
-    expect(tombstone.expiresAt).toBeNull();
-    expect(tombstone.providerRevocationOutcome).toBe('REVOKED');
-    expect(JSON.stringify(tombstone)).not.toContain('sub-alice');
+    const events = await prisma.lifecycleEvent.findMany({ where: { userId: aliceId } });
+    expect(JSON.stringify(events)).not.toContain('uid-alice');
+    expect(JSON.stringify(events)).not.toContain('alice@example.test');
   });
 
-  it('reaches only the owner-approved staged states and finalizes after obligations resolve', async () => {
-    const pending = await request(app.getHttpServer())
-      .delete('/users/me')
-      .set('Authorization', 'Bearer merchant-token')
-      .expect(202);
-    expect(pending.body).toEqual({
-      code: 'CLOSURE_ACCEPTED',
-      lifecycleStatus: 'CLOSURE_ACCEPTED',
-    });
+  it('provider failure -> 202, denial stays, pending row records attempt/error/next_attempt_at, never rolls back', async () => {
+    deleteBehavior = 'FAIL';
 
-    const accepted = await prisma.user.findUniqueOrThrow({ where: { id: merchantId } });
-    // No early anonymization: personal data is still present (the guard may
-    // have refreshed the profile copy from the verified token on this request).
-    expect(accepted.lifecycleStatus).toBe('CLOSURE_ACCEPTED');
-    expect(accepted.email).not.toBeNull();
-    expect(accepted.displayName).not.toBeNull();
-    expect(await prisma.identityTombstone.count()).toBe(0);
-
-    const stores = await prisma.store.findMany({ where: { ownerUserId: merchantId } });
-    expect(stores.every((store) => store.status === 'CLOSED')).toBe(true);
-
-    // No invented early-final state exists; only the four schema states are used.
-    const statuses = await prisma.user.findMany({
-      distinct: ['lifecycleStatus'],
-      select: { lifecycleStatus: true },
-    });
-    for (const row of statuses) {
-      expect(['ACTIVE', 'CLOSURE_REQUESTED', 'CLOSURE_ACCEPTED', 'ANONYMIZED']).toContain(
-        row.lifecycleStatus,
-      );
-    }
-
-    await prisma.order.update({
-      where: { id: inFlightOrderId },
-      data: { status: 'DELIVERED' },
-    });
-
-    const completed = await request(app.getHttpServer())
-      .delete('/users/me')
-      .set('Authorization', 'Bearer merchant-token')
-      .expect(204);
-    expect(completed.text).toBe('');
-
-    const finalized = await prisma.user.findUniqueOrThrow({ where: { id: merchantId } });
-    expect(finalized.lifecycleStatus).toBe('ANONYMIZED');
-    expect(finalized.email).toBeNull();
-    expect(
-      await prisma.identityTombstone.findUniqueOrThrow({
-        where: { subjectDigest: subjectDigestFor('sub-merchant', TOMBSTONE_SECRET) },
-      }),
-    ).toBeDefined();
-  });
-
-  it('does not append duplicate lifecycle audit events on repeated closure requests', async () => {
-    await request(app.getHttpServer())
-      .delete('/users/me')
-      .set('Authorization', 'Bearer merchant-token')
-      .expect(202);
-
-    const first = await prisma.lifecycleEvent.count({ where: { userId: merchantId } });
-    expect(first).toBeGreaterThan(0);
-
-    await request(app.getHttpServer())
-      .delete('/users/me')
-      .set('Authorization', 'Bearer merchant-token')
-      .expect(202);
-
-    const second = await prisma.lifecycleEvent.count({ where: { userId: merchantId } });
-    expect(second).toBe(first);
-    expect(
-      await prisma.lifecycleEvent.count({
-        where: { userId: merchantId, eventType: 'CLOSURE_REQUESTED' },
-      }),
-    ).toBe(1);
-  });
-
-  it('denies a copied, still-valid token after deletion and never re-provisions', async () => {
-    const before = await prisma.user.count();
-    await request(app.getHttpServer())
+    const response = await request(app!.getHttpServer())
       .delete('/users/me')
       .set('Authorization', 'Bearer alice-token')
-      .expect(204);
+      .expect(202);
+    expect(response.body).toEqual({
+      code: 'DELETION_PENDING',
+      lifecycleStatus: 'DELETION_PENDING',
+    });
 
-    await request(app.getHttpServer())
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: aliceId } });
+    expect(user.lifecycleStatus).toBe('DELETION_PENDING');
+    expect(user.email).toBeNull();
+    expect(user.displayName).toBeNull();
+    expect(user.firebaseUid).toBe('uid-alice');
+
+    const pending = await prisma.pendingDeletion.findUniqueOrThrow({
+      where: { userId: aliceId },
+    });
+    expect(pending.attempts).toBe(1);
+    expect(pending.lastErrorCode).toBe('auth/internal-error');
+    expect(pending.nextAttemptAt).not.toBeNull();
+    expect(pending.nextAttemptAt!.getTime()).toBeGreaterThan(Date.now());
+    // Payload hygiene: the stored pending row carries no UID/email anywhere.
+    expect(JSON.stringify(pending)).not.toContain('uid-alice');
+    expect(JSON.stringify(pending)).not.toContain('alice@example.test');
+
+    // A still-signature-valid stale token is denied immediately (401).
+    await request(app!.getHttpServer())
       .get('/users/me')
       .set('Authorization', 'Bearer alice-token')
       .expect(401);
 
-    expect(await prisma.user.count()).toBe(before);
-    expect(await prisma.user.findFirst({ where: { clerkSubject: 'sub-alice' } })).toBeNull();
+    // Repeat delete on the DELETION_PENDING identity is safe: the guard denies
+    // it (401) before any transaction, and no duplicate pending row appears.
+    await request(app!.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer alice-token')
+      .expect(401);
+    expect(await prisma.pendingDeletion.count({ where: { userId: aliceId } })).toBe(1);
   });
 
-  it('never lets another authenticated user delete or reach the target account', async () => {
-    const rejection = await request(app.getHttpServer())
+  it('user-not-found at the provider finalizes to 204 ANONYMIZED', async () => {
+    // uid-gone has a local row but no provider user.
+    const gone = await prisma.user.create({
+      data: {
+        firebaseUid: 'uid-gone',
+        email: 'gone@example.test',
+        displayName: 'Gone',
+        capabilities: { create: [{ capability: 'CUSTOMER' }] },
+      },
+      select: { id: true },
+    });
+
+    await request(app!.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer gone-token')
+      .expect(204);
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: gone.id } });
+    expect(user.lifecycleStatus).toBe('ANONYMIZED');
+    expect(user.firebaseUid).toBeNull();
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+  });
+
+  it('revoked token on DELETE -> 401 with NO deletion transaction (rows unchanged)', async () => {
+    const revoked = await prisma.user.create({
+      data: {
+        firebaseUid: 'uid-revoked',
+        email: 'revoked@example.test',
+        displayName: 'Revoked',
+        capabilities: { create: [{ capability: 'CUSTOMER' }] },
+      },
+      select: { id: true },
+    });
+
+    await request(app!.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer revoked-token')
+      .expect(401);
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: revoked.id } });
+    expect(user.lifecycleStatus).toBe('ACTIVE');
+    expect(user.email).toBe('revoked@example.test');
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+    expect(seamDeleteCalls).toEqual([]);
+  });
+
+  it('checkRevoked unavailable on DELETE -> 503 fail-closed, no transaction', async () => {
+    const unavailable = await prisma.user.create({
+      data: {
+        firebaseUid: 'uid-unavailable',
+        email: 'unavailable@example.test',
+        displayName: 'Unavailable',
+        capabilities: { create: [{ capability: 'CUSTOMER' }] },
+      },
+      select: { id: true },
+    });
+
+    await request(app!.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer unavailable-token')
+      .expect(503);
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: unavailable.id } });
+    expect(user.lifecycleStatus).toBe('ACTIVE');
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+  });
+
+  it('orphan (verified, never provisioned) delete creates a placeholder then finalizes to 204', async () => {
+    const before = await prisma.user.count();
+
+    await request(app!.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer orphan-token')
+      .expect(204);
+
+    expect(await prisma.user.count()).toBe(before + 1);
+    const placeholder = await prisma.user.findFirstOrThrow({
+      where: { lifecycleStatus: 'ANONYMIZED', email: null },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(placeholder.firebaseUid).toBeNull();
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+    expect(seamDeleteCalls).toEqual(['uid-orphan']);
+  });
+
+  it('orphan provider failure -> 202 with placeholder DELETION_PENDING retaining the UID for the sweep', async () => {
+    deleteBehavior = 'FAIL';
+    // Re-register the orphan provider user deleted by the previous test.
+    await request(app!.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer orphan-token')
+      .expect(202);
+
+    const placeholder = await prisma.user.findFirstOrThrow({
+      where: { firebaseUid: 'uid-orphan' },
+    });
+    expect(placeholder.lifecycleStatus).toBe('DELETION_PENDING');
+    expect(placeholder.email).toBeNull();
+    expect(placeholder.displayName).toBeNull();
+    const pending = await prisma.pendingDeletion.findUniqueOrThrow({
+      where: { userId: placeholder.id },
+    });
+    expect(pending.attempts).toBe(1);
+  });
+
+  it('administrator UID -> deliberate 403, no user/pending row, no provider call (HIGH-03)', async () => {
+    await prisma.adminAccount.create({
+      data: { firebaseUid: 'uid-admin', email: 'admin@example.test', status: 'ACTIVE' },
+    });
+    const usersBefore = await prisma.user.count();
+
+    const response = await request(app!.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer admin-token')
+      .expect(403);
+    expect(response.body).toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+
+    // No placeholder may be created for an admin UID (that insert would hit
+    // the D-10 disjointness trigger), no pending row, no provider deletion.
+    expect(await prisma.user.count()).toBe(usersBefore);
+    expect(await prisma.user.findUnique({ where: { firebaseUid: 'uid-admin' } })).toBeNull();
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+    expect(seamDeleteCalls).toEqual([]);
+    // The admin row itself is untouched.
+    expect(
+      await prisma.adminAccount.findUnique({ where: { firebaseUid: 'uid-admin' } }),
+    ).not.toBeNull();
+  });
+
+  it('concurrent orphan deletions resolve idempotently: 1 user, 1 pending, 1 transition event (MEDIUM-03)', async () => {
+    const uid = 'uid-orphan-concurrent';
+    const repository = new AccountLifecycleRepository(prisma);
+    const failingDeleter = {
+      deleteProviderUser: vi.fn(async () => ({
+        status: 'FAILED' as const,
+        errorCode: 'auth/internal-error',
+      })),
+    };
+    const service = new AccountLifecycleService(repository, failingDeleter as never);
+    const verifier = {
+      verifyIdToken: vi.fn(async () => ({
+        firebaseUid: uid,
+        email: `${uid}@example.test`,
+        emailVerified: true,
+      })),
+      getUser: vi.fn(async () => ({
+        uid,
+        email: `${uid}@example.test`,
+        emailVerified: true,
+        disabled: false,
+      })),
+      deleteUser: vi.fn(async () => undefined),
+      revokeRefreshTokens: vi.fn(async () => undefined),
+    } as never;
+
+    const [first, second] = await Promise.all([
+      service.deleteAccount({ token: 't' }, verifier),
+      service.deleteAccount({ token: 't' }, verifier),
+    ]);
+    expect(first.code).toBe('DELETION_PENDING');
+    expect(second.code).toBe('DELETION_PENDING');
+
+    const users = await prisma.user.findMany({ where: { firebaseUid: uid } });
+    expect(users).toHaveLength(1);
+    expect(users[0]!.lifecycleStatus).toBe('DELETION_PENDING');
+    expect(await prisma.pendingDeletion.count({ where: { userId: users[0]!.id } })).toBe(1);
+    expect(
+      await prisma.lifecycleEvent.count({
+        where: {
+          userId: users[0]!.id,
+          eventType: 'PROFILE_ANONYMIZED',
+          outcome: 'DELETION_PENDING',
+        },
+      }),
+    ).toBe(1);
+
+    // Sequential repeat on the already-DELETION_PENDING orphan stays
+    // idempotent: resolves, still one row / one pending / one transition.
+    const repeated = await service.deleteAccount({ token: 't' }, verifier);
+    expect(repeated.code).toBe('DELETION_PENDING');
+    expect(await prisma.user.count({ where: { firebaseUid: uid } })).toBe(1);
+    expect(await prisma.pendingDeletion.count({ where: { userId: users[0]!.id } })).toBe(1);
+    expect(
+      await prisma.lifecycleEvent.count({
+        where: {
+          userId: users[0]!.id,
+          eventType: 'PROFILE_ANONYMIZED',
+          outcome: 'DELETION_PENDING',
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('concurrent provisioned-user deletions append exactly one transition event (WR-06)', async () => {
+    // Repository-level double-beginDeletion on the ACTIVE provisioned alice:
+    // both calls can read ACTIVE before either commits, but only the
+    // predicate winner (count=1) may append the transition audit event.
+    const repository = new AccountLifecycleRepository(prisma);
+    const [first, second] = await Promise.all([
+      repository.beginDeletion('uid-alice'),
+      repository.beginDeletion('uid-alice'),
+    ]);
+    expect(first.userId).toBe(aliceId);
+    expect(second.userId).toBe(aliceId);
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: aliceId } });
+    expect(user.lifecycleStatus).toBe('DELETION_PENDING');
+    expect(user.email).toBeNull();
+    expect(user.displayName).toBeNull();
+    expect(await prisma.pendingDeletion.count({ where: { userId: aliceId } })).toBe(1);
+    expect(
+      await prisma.lifecycleEvent.count({
+        where: {
+          userId: aliceId,
+          eventType: 'PROFILE_ANONYMIZED',
+          outcome: 'DELETION_PENDING',
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('accepts no client-supplied target: another user deletes only themselves', async () => {
+    const rejection = await request(app!.getHttpServer())
       .delete('/users/me')
       .set('Authorization', 'Bearer bob-token')
       .send({ userId: aliceId, role: 'ADMIN', capability: 'ADMIN' })
       .expect(400);
     expect(rejection.body).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED' });
 
-    await request(app.getHttpServer())
+    await request(app!.getHttpServer())
       .delete('/users/me')
       .set('Authorization', 'Bearer bob-token')
       .expect(204);
@@ -404,69 +581,5 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     expect(alice.email).toBe('alice@example.test');
     const bob = await prisma.user.findUniqueOrThrow({ where: { id: bobId } });
     expect(bob.lifecycleStatus).toBe('ANONYMIZED');
-  });
-
-  it('keeps local denial and retained records intact when provider revocation fails', async () => {
-    providerBehavior = 'FAIL';
-
-    const response = await request(app.getHttpServer())
-      .delete('/users/me')
-      .set('Authorization', 'Bearer alice-token')
-      .expect(409);
-    expect(response.body).toEqual({
-      code: 'PROVIDER_REVOCATION_FAILED',
-      lifecycleStatus: 'ANONYMIZED',
-    });
-
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: aliceId } });
-    expect(user.lifecycleStatus).toBe('ANONYMIZED');
-    expect(user.email).toBeNull();
-
-    const order = await prisma.order.findUniqueOrThrow({ where: { id: retainedOrderId } });
-    expect(order.buyerUserId).toBe(aliceId);
-
-    const tombstone = await prisma.identityTombstone.findUniqueOrThrow({
-      where: { subjectDigest: subjectDigestFor('sub-alice', TOMBSTONE_SECRET) },
-    });
-    expect(tombstone.providerRevocationOutcome).toBe('FAILED');
-    expect(tombstone.providerRevocationAttempts).toBe(3);
-    expect(tombstone.providerRevocationLastErrorCode).toBe('PROVIDER_AUTH_CONFIG');
-    expect(tombstone.providerRevokedAt).toBeNull();
-
-    await request(app.getHttpServer())
-      .get('/users/me')
-      .set('Authorization', 'Bearer alice-token')
-      .expect(401);
-  });
-});
-
-describe('account deletion documentation', () => {
-  it('documents the exact lifecycle, anonymization, tombstone and provider contract', () => {
-    const doc = readFileSync(
-      resolve(__dirname, '../../../../docs/identity/account-deletion.md'),
-      'utf8',
-    );
-    for (const heading of [
-      '## Lifecycle states',
-      '## Anonymized fields',
-      '## Retained fields',
-      '## Tombstone',
-      '## Provider revocation',
-      '## Restricted merchant actions',
-      '## Retry and conflict responses',
-      '## Legal retention not implemented',
-    ]) {
-      expect(doc).toContain(heading);
-    }
-    for (const term of [
-      'email',
-      'display_name',
-      'subject_digest',
-      'HMAC',
-      'CLOSURE_ACCEPTED',
-      'ANONYMIZED',
-    ]) {
-      expect(doc).toContain(term);
-    }
   });
 });

@@ -68,8 +68,9 @@ psql --no-psqlrc -q "$DB_URL" -Atc 'SELECT 1' >/dev/null 2>&1 || {
   exit 1
 }
 
-# 7 domain tables + Prisma's _prisma_migrations ledger.
-EXPECTED_TABLES=8
+# 8 domain tables (0002: -identity_tombstones +admin_accounts +pending_deletions)
+# + Prisma's _prisma_migrations ledger.
+EXPECTED_TABLES=9
 count_tables() {
   psql --no-psqlrc -q "$DB_URL" -Atc \
     "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';"
