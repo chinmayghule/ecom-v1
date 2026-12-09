@@ -18,16 +18,24 @@ const TEST_ENV_DEFAULTS: Readonly<Record<string, string>> = Object.freeze({
   CORS_ORIGINS: 'http://localhost:3000',
 });
 
-const originalEnv: Record<string, string | undefined> = {};
-
-for (const key of Object.keys(TEST_ENV_DEFAULTS)) {
-  originalEnv[key] = process.env[key];
-}
-
 const OPTIONAL_ENV_KEYS_TO_CLEAR = [
   'FIREBASE_SERVICE_ACCOUNT_JSON',
   'BOOTSTRAP_ADMIN_EMAIL',
 ] as const;
+
+const originalEnv: Record<string, string | undefined> = {};
+
+// IN-09: capture originals for EVERY key beforeEach mutates — the defaults,
+// the cleared optional keys, and the emulator host — so afterEach restores
+// the load-time state exactly instead of leaking setup-applied values (or a
+// suite's mid-test mutations of these keys) across tests in a shared worker.
+for (const key of [
+  ...Object.keys(TEST_ENV_DEFAULTS),
+  ...OPTIONAL_ENV_KEYS_TO_CLEAR,
+  'FIREBASE_AUTH_EMULATOR_HOST',
+]) {
+  originalEnv[key] = process.env[key];
+}
 
 // The emulator host is harness-provided (firebase emulators:exec sets it for
 // the firebase-emulator spec): preserve a value present at load time instead
