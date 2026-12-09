@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { VerifiedFirebaseIdentity } from '../common/auth/auth.types';
+import { validateEnv, type AppConfig } from '../common/config/env.validation';
 import {
   AdminAccountRepository,
   type AdminAccountRecord,
@@ -49,7 +50,18 @@ function isUniqueViolation(error: unknown): boolean {
  */
 @Injectable()
 export class AdminAccountService {
-  constructor(private readonly repository: AdminAccountRepository) {}
+  private readonly config: AppConfig;
+
+  // Validated-config injection mirroring FirebaseTokenVerifierService
+  // (@Optional AppConfig ?? validateEnv()): the bootstrap email comes only
+  // from the validated, frozen AppConfig snapshot, never the raw
+  // environment (MEDIUM-05).
+  constructor(
+    private readonly repository: AdminAccountRepository,
+    @Optional() config?: AppConfig,
+  ) {
+    this.config = config ?? validateEnv();
+  }
 
   /**
    * First-admin bootstrap resolution. All conjunctive (D-11): zero rows
@@ -67,10 +79,10 @@ export class AdminAccountService {
     if ((await this.repository.countAdminAccounts()) > 0) {
       return null;
     }
-    // Read per call so an env change is observable without a restart; the
-    // count>0 guard above is what makes that change inert afterwards.
-    const bootstrapEmail = normalizeEmail(process.env['BOOTSTRAP_ADMIN_EMAIL'] ?? '');
-    if (bootstrapEmail.length === 0) return null;
+    // Validated snapshot only (MEDIUM-05): validateEnv already trimmed and
+    // lowercased it, and the count>0 guard above keeps it inert afterwards.
+    const bootstrapEmail = this.config.bootstrapAdminEmail;
+    if (bootstrapEmail === undefined || bootstrapEmail.length === 0) return null;
     if (identity.emailVerified !== true) return null;
     if (identity.email === null || normalizeEmail(identity.email) !== bootstrapEmail) {
       return null;
@@ -79,7 +91,8 @@ export class AdminAccountService {
     if (await this.repository.hasOrdinaryUser(identity.firebaseUid)) return null;
 
     try {
-      // Row + LifecycleEvent audit written atomically by the repository.
+      // Row + LifecycleEvent audit written atomically by the repository
+      // under the advisory lock; a concurrent winner means null here.
       return await this.repository.createBootstrapAdminWithAudit({
         firebaseUid: identity.firebaseUid,
         email: normalizeEmail(identity.email),
@@ -112,27 +125,22 @@ export class AdminAccountService {
     return this.resolveBootstrapAdmin(identity);
   }
 
-  private async assertNotLastActiveAdmin(target: AdminAccountRecord): Promise<void> {
-    if (target.status !== 'ACTIVE') return;
-    if ((await this.repository.countActiveAdminAccounts()) <= 1) {
-      throw new LastAdminProtectionError();
-    }
-  }
-
-  /** Disable an admin, refusing to leave zero ACTIVE admins (D-12). */
+  /**
+   * Disable an admin, refusing to leave zero ACTIVE admins (D-12). The
+   * count-check and the write run in ONE locked transaction in the
+   * repository (MEDIUM-02) — no count-then-write outside a transaction.
+   */
   async disableAdmin(adminAccountId: string): Promise<AdminAccountRecord> {
-    const target = await this.repository.findById(adminAccountId);
-    if (target === undefined) throw new AdminAccountNotFoundError();
-    await this.assertNotLastActiveAdmin(target);
-    if (target.status === 'DISABLED') return target;
-    return this.repository.setAdminStatus(adminAccountId, 'DISABLED');
+    const result = await this.repository.disableAdminWithLastAdminGuard(adminAccountId);
+    if (result.kind === 'not_found') throw new AdminAccountNotFoundError();
+    if (result.kind === 'last_admin') throw new LastAdminProtectionError();
+    return result.record;
   }
 
   /** Remove an admin, refusing to leave zero ACTIVE admins (D-12). */
   async removeAdmin(adminAccountId: string): Promise<void> {
-    const target = await this.repository.findById(adminAccountId);
-    if (target === undefined) throw new AdminAccountNotFoundError();
-    await this.assertNotLastActiveAdmin(target);
-    await this.repository.deleteAdminAccount(adminAccountId);
+    const result = await this.repository.removeAdminWithLastAdminGuard(adminAccountId);
+    if (result.kind === 'not_found') throw new AdminAccountNotFoundError();
+    if (result.kind === 'last_admin') throw new LastAdminProtectionError();
   }
 }

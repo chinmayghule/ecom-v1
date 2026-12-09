@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { VerifiedFirebaseIdentity } from '../common/auth/auth.types';
+import { validateEnv } from '../common/config/env.validation';
 import { PrismaService } from '../common/database/prisma.service';
 import { AdminAccountRepository } from './admin-account.repository';
 import {
@@ -127,8 +128,15 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
     disposable?.stop();
   });
 
+  /** Rebuild the service from the current env so its validated AppConfig
+   * snapshot (MEDIUM-05) reflects the test's BOOTSTRAP_ADMIN_EMAIL. */
+  function serviceFromEnv(): AdminAccountService {
+    return new AdminAccountService(repository, validateEnv());
+  }
+
   beforeEach(async () => {
     process.env['BOOTSTRAP_ADMIN_EMAIL'] = BOOTSTRAP_EMAIL;
+    service = serviceFromEnv();
     await prisma.$executeRawUnsafe(
       'TRUNCATE TABLE lifecycle_events, orders, stores, user_capabilities, ' +
         'pending_deletions, admin_accounts, gallery_assets, users RESTART IDENTITY',
@@ -157,6 +165,7 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
 
   it('ignores trim/case differences on both sides of the env comparison', async () => {
     process.env['BOOTSTRAP_ADMIN_EMAIL'] = '  ROOT@Example.TEST ';
+    service = serviceFromEnv();
     const created = await service.resolveBootstrapAdmin(
       identity({ email: 'Root@example.test' }),
     );
@@ -181,6 +190,7 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
     await prisma.$executeRawUnsafe('TRUNCATE TABLE admin_accounts RESTART IDENTITY');
     expect(await service.resolveBootstrapAdmin(identity({ emailVerified: false }))).toBeNull();
     delete process.env['BOOTSTRAP_ADMIN_EMAIL'];
+    service = serviceFromEnv();
     expect(await service.resolveBootstrapAdmin(identity())).toBeNull();
     expect(await repository.countAdminAccounts()).toBe(0);
   });
@@ -204,6 +214,40 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
       where: { outcome: 'ADMIN_BOOTSTRAP_CREATED' },
     });
     expect(events).toHaveLength(1);
+  });
+
+  it('concurrent bootstrap with different UIDs (same email) creates exactly one admin (MEDIUM-01)', async () => {
+    const results = await Promise.allSettled([
+      service.resolveBootstrapAdmin(identity({ firebaseUid: 'uid-race-a', email: BOOTSTRAP_EMAIL })),
+      service.resolveBootstrapAdmin(identity({ firebaseUid: 'uid-race-b', email: BOOTSTRAP_EMAIL })),
+    ]);
+    expect(await repository.countAdminAccounts()).toBe(1);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+    const events = await prisma.lifecycleEvent.findMany({
+      where: { outcome: 'ADMIN_BOOTSTRAP_CREATED' },
+    });
+    expect(events).toHaveLength(1);
+  });
+
+  it('concurrent disables of the last two ACTIVE admins leave at least one ACTIVE (MEDIUM-02)', async () => {
+    const first = await service.resolveBootstrapAdmin(identity());
+    expect(first).not.toBeNull();
+    const second = await repository.createAdminAccount({
+      firebaseUid: 'uid-second-admin',
+      email: 'second@example.test',
+    });
+    const results = await Promise.allSettled([
+      service.disableAdmin(first!.id),
+      service.disableAdmin(second.id),
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(
+      LastAdminProtectionError,
+    );
+    expect(await repository.countActiveAdminAccounts()).toBe(1);
   });
 
   it('resolveAdminPrincipal returns the existing ACTIVE row and null for DISABLED', async () => {
