@@ -134,15 +134,17 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   // The Auth emulator accepts unsigned tokens by design (Pitfall 3 /
-  // threat T-1.2-02): it must never be reachable in production. Compare the
-  // normalized NODE_ENV so case/whitespace variants cannot bypass the guard.
+  // threat T-1.2-02): fail closed by ALLOWLIST (WR-01). Only an explicit
+  // normalized `development`/`test` may carry an emulator host; unset,
+  // typo (`prod`), or any other label (`staging`, `production`) is rejected.
+  const ALLOWED_EMULATOR_NODE_ENVS = new Set(['development', 'test']);
   const normalizedNodeEnv = parsed.NODE_ENV?.trim().toLowerCase();
   const emulatorHost = parsed.FIREBASE_AUTH_EMULATOR_HOST?.trim();
   if (emulatorHost !== undefined) {
     if (!EMULATOR_HOST_PATTERN.test(emulatorHost)) {
       throw new ConfigurationError(['FIREBASE_AUTH_EMULATOR_HOST']);
     }
-    if (normalizedNodeEnv === 'production') {
+    if (!ALLOWED_EMULATOR_NODE_ENVS.has(normalizedNodeEnv ?? '')) {
       throw new ConfigurationError(['FIREBASE_AUTH_EMULATOR_HOST']);
     }
   }

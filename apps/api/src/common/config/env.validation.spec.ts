@@ -60,6 +60,18 @@ describe('validateEnv emulator/NODE_ENV rules', () => {
     }
   });
 
+  it('rejects unset/typo/other NODE_ENV labels with the emulator host (WR-01 allowlist)', () => {
+    for (const nodeEnv of [undefined, '', 'prod', 'staging', 'dev', ' Production ']) {
+      const env: NodeJS.ProcessEnv = {
+        ...BASE_ENV,
+        FIREBASE_AUTH_EMULATOR_HOST: EMULATOR_HOST,
+      };
+      if (nodeEnv !== undefined) env['NODE_ENV'] = nodeEnv;
+      const error = expectConfigurationError(env);
+      expect(error.invalidKeys).toEqual(['FIREBASE_AUTH_EMULATOR_HOST']);
+    }
+  });
+
   it('accepts the emulator host in development and test', () => {
     for (const nodeEnv of ['development', 'test']) {
       const config = validateEnv({
