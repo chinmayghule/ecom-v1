@@ -126,8 +126,13 @@ export class AccountLifecycleRepository {
    */
   async finalizeDeletion(userId: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: userId },
+      // IN-01: guard on the update's own predicate. Concurrent sync + sweep
+      // finalization (or the sweep's UID-null branch) can both reach here;
+      // the loser's updateMany re-evaluates DELETION_PENDING against the
+      // winner's committed ANONYMIZED row, gets count=0, and appends no
+      // second ANONYMIZED event. Unknown ids no-op instead of throwing P2025.
+      const updated = await tx.user.updateMany({
+        where: { id: userId, lifecycleStatus: 'DELETION_PENDING' },
         data: {
           lifecycleStatus: 'ANONYMIZED',
           email: null,
@@ -135,6 +140,7 @@ export class AccountLifecycleRepository {
           firebaseUid: null,
         },
       });
+      if (updated.count === 0) return;
       await tx.pendingDeletion.deleteMany({ where: { userId } });
       await tx.lifecycleEvent.create({
         data: { userId, eventType: 'PROFILE_ANONYMIZED', outcome: 'ANONYMIZED' },
