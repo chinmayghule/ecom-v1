@@ -219,6 +219,30 @@ describe('DeletionSweepService — durable provider-deletion retry (D-05)', () =
     expect(JSON.stringify(repo.events)).not.toContain('@example.test');
   });
 
+  it('IN-06: per-row failures go through the injected (nestjs-pino) logger, class only', async () => {
+    repo.seed(
+      { userId: USER_ID, attempts: 0, lastErrorCode: null, nextAttemptAt: now, status: 'PENDING' },
+      UID,
+    );
+    const throwingDeleter = {
+      deleteProviderUser: vi.fn(async () => {
+        throw new Error('provider exploded');
+      }),
+    };
+    const warn = vi.fn();
+    const service = new DeletionSweepService(
+      repo as never,
+      throwingDeleter as never,
+      { now: () => now, runOnBootstrap: false },
+      { warn } as never,
+    );
+
+    await service.runOnce();
+
+    expect(warn).toHaveBeenCalledWith('deletion sweep row failed with an internal error');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(UID);
+  });
+
   it('handler signature takes the local userId only and resolves the UID inside', async () => {
     repo.seed(
       { userId: USER_ID, attempts: 3, lastErrorCode: 'auth/internal-error', nextAttemptAt: null, status: 'PENDING' },

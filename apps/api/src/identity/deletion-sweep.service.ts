@@ -1,11 +1,6 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  Optional,
-  type OnModuleDestroy,
-  type OnModuleInit,
-} from '@nestjs/common';
+import { Inject, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Logger, PinoLogger } from 'nestjs-pino';
+import { pinoLoggerOptions } from '../common/logging/pino.config';
 import { AccountLifecycleRepository } from './account-lifecycle.repository';
 import {
   DELETION_SWEEP_BATCH,
@@ -41,7 +36,7 @@ export interface DeletionSweepConfig {
  */
 @Injectable()
 export class DeletionSweepService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(DeletionSweepService.name);
+  private readonly logger: Logger;
   private readonly intervalMs: number;
   private readonly batchSize: number;
   private readonly runOnBootstrap: boolean;
@@ -53,7 +48,20 @@ export class DeletionSweepService implements OnModuleInit, OnModuleDestroy {
     private readonly repository: AccountLifecycleRepository,
     @Inject(PROVIDER_ACCOUNT_DELETION) private readonly deleter: ProviderAccountDeletion,
     @Optional() config?: DeletionSweepConfig,
+    // IN-06 (LOW-06): the application (nestjs-pino) logger, injected by the
+    // global LoggingModule — never a bare @nestjs/common Logger bypassing
+    // the redaction/serializer pipeline. @Optional keeps AuthModule-only
+    // test modules (no LoggingModule) constructible; the fallback uses the
+    // same pino options, and production always takes the injected logger.
+    @Optional() logger?: Logger,
   ) {
+    if (logger !== undefined) {
+      this.logger = logger;
+    } else {
+      // Unwired fallback (AuthModule-only test modules): same pino options
+      // (redaction/serializers) as the application logger.
+      this.logger = new Logger(new PinoLogger({ pinoHttp: pinoLoggerOptions }), {});
+    }
     this.intervalMs = config?.intervalMs ?? DELETION_SWEEP_INTERVAL_MS;
     this.batchSize = config?.batchSize ?? DELETION_SWEEP_BATCH;
     this.runOnBootstrap = config?.runOnBootstrap ?? true;
