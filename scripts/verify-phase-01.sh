@@ -2,7 +2,7 @@
 # Local, deterministic equivalent of the Phase 1 GitHub Actions gate.
 #
 # Runs the same lint/typecheck, API build, single Plan 04 migration entrypoints,
-# full unit/integration/API suite and Compose configuration check as CI. A
+# full unit/integration/API suite and Compose configuration/build/boot checks as CI. A
 # fresh disposable PostgreSQL database is created for `db:deploy`; a developer's
 # populated database is never reused. `db:test` provisions its own disposable
 # database and applies/reset/re-applies the committed migration itself.
@@ -14,7 +14,10 @@
 # Docker is used when its daemon is reachable; otherwise the supported local
 # initdb/pg_ctl fallback (same as Plans 01-04/01-05/01-08) is used. The Docker
 # daemon availability is reported honestly; no Compose runtime pass is claimed
-# when only the configuration check could run.
+# when only the configuration check could run. The Compose-boot smoke step
+# (HIGH-01 regression gate) boots the shipped compose.yaml environment as-is
+# and polls /health/live, so an incompatible env combination fails at boot
+# rather than passing a config-only check.
 
 set -euo pipefail
 
@@ -29,7 +32,7 @@ export NODE_ENV=test
 export FIREBASE_PROJECT_ID=demo-ecom-test
 export CORS_ORIGINS=http://localhost:3000
 
-log '==> [1/7] Vite+ check (lint; strict TS typecheck is an explicit API gate step)'
+log '==> [1/8] Vite+ check (lint; strict TS typecheck is an explicit API gate step)'
 pnpm run check
 
 # ---- disposable PostgreSQL for the single db:deploy entrypoint -------------
@@ -52,7 +55,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-log "==> [2/7] Provisioning disposable PostgreSQL on port ${PORT} for db:deploy"
+log "==> [2/8] Provisioning disposable PostgreSQL on port ${PORT} for db:deploy"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   MODE=docker
   docker run -d --rm --name "$CONTAINER" \
@@ -84,24 +87,54 @@ done
 DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" \
   pnpm --filter @ecom-v1/api db:deploy
 
-log '==> [3/7] Releasing the disposable db:deploy database'
+log '==> [3/8] Releasing the disposable db:deploy database'
 cleanup
 trap - EXIT
 
-log '==> [4/7] API bundle: prisma generate + typecheck + build + db:test (apply/reset/re-apply) + full suite'
+log '==> [4/8] API bundle: prisma generate + typecheck + build + db:test (apply/reset/re-apply) + full suite'
 pnpm --filter @ecom-v1/api verify
 
-log '==> [5/7] Compose configuration check'
+log '==> [5/8] Compose configuration check'
 docker compose config --quiet
 
-log '==> [6/7] Compose build check'
+log '==> [6/8] Compose build check'
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   docker compose build api
 else
   log 'SKIP: docker compose build api — Docker daemon unavailable here; configuration validated above. No Compose runtime pass is claimed.'
 fi
 
-log '==> [7/7] Firebase Auth emulator spec (real Admin SDK, D-14; demo project, zero secrets)'
+log '==> [7/8] Compose-boot smoke: shipped env boots api and serves /health/live'
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  # Boot exactly the shipped compose.yaml environment (development NODE_ENV
+  # + emulator host default): never override NODE_ENV or
+  # FIREBASE_AUTH_EMULATOR_HOST here, or this gate stops proving HIGH-01.
+  compose_down() {
+    docker compose down >/dev/null 2>&1 || true
+  }
+  if ! docker compose up -d --build postgres api; then
+    compose_down
+    die "docker compose up failed; shipped Compose env did not boot"
+  fi
+  # Bounded readiness poll on the real condition (not a fixed sleep).
+  compose_ready=0
+  for _ in $(seq 1 120); do
+    if curl -fsS http://127.0.0.1:3000/health/live >/dev/null 2>&1; then
+      compose_ready=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$compose_ready" != "1" ]]; then
+    compose_down
+    die "api did not reach /health/live within the poll budget; shipped Compose env is not boot-compatible"
+  fi
+  compose_down
+else
+  log 'SKIP: docker compose up (Compose-boot smoke) — Docker daemon unavailable here; configuration validated above. No Compose runtime pass is claimed.'
+fi
+
+log '==> [8/8] Firebase Auth emulator spec (real Admin SDK, D-14; demo project, zero secrets)'
 EMULATOR_LOG="${BASE_TMP}/ecom-v1-emulator-spec-$$.log"
 pnpm --filter @ecom-v1/api exec firebase emulators:exec --only auth --project demo-ecom-test "pnpm --filter @ecom-v1/api exec vitest run src/identity/firebase-emulator.e2e-spec.ts" 2>&1 | tee "$EMULATOR_LOG"
 # Fail loudly if the suite was skipped instead of running (D-14 proof).
