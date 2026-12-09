@@ -150,6 +150,38 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
     expect(serialized).not.toContain('sk_test');
   });
 
+  it('documents the Firebase auth surface: bearer, provision, delete 204/202 and stable error codes (D-20)', () => {
+    const document = buildOpenApiDocument(app);
+    const scheme = document.components?.securitySchemes?.[BEARER_SECURITY_SCHEME] as
+      | { description?: string }
+      | undefined;
+    expect(scheme?.description).toContain('Firebase');
+    // Provisioning operation: 201 first / 200 repeat.
+    const provision = document.paths?.['/users/me/provision']?.post;
+    expect(provision).toBeDefined();
+    expect(provision?.responses?.['201']).toBeDefined();
+    expect(provision?.responses?.['200']).toBeDefined();
+    // Deletion: 204 sync / 202 pending.
+    const deletion = document.paths?.['/users/me']?.delete;
+    expect(deletion?.responses?.['204']).toBeDefined();
+    expect(deletion?.responses?.['202']).toBeDefined();
+    // Stable auth error codes on the identity operations (codes only, no PII examples).
+    const serialized = JSON.stringify(document);
+    for (const operation of [
+      document.paths?.['/users/me']?.get,
+      provision,
+      deletion,
+    ] as const) {
+      expect(operation?.responses?.['401']).toBeDefined();
+      expect(operation?.responses?.['403']).toBeDefined();
+    }
+    expect(serialized).toContain('provisioning_required');
+    expect(serialized).toContain('email_not_verified');
+    expect(serialized).toContain('SERVICE_UNAVAILABLE');
+    expect(provision?.responses?.['503']).toBeDefined();
+    expect(deletion?.responses?.['503']).toBeDefined();
+  });
+
   it('denies an unauthenticated profile request', async () => {
     await request(app.getHttpServer()).get('/users/me').expect(401);
   });
