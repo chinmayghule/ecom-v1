@@ -19,6 +19,8 @@ import {
   createFakeFirebaseVerifier,
   validIdentity,
 } from '../test/fixtures/firebase-verifier.fixture';
+import { ALLOW_UNPROVISIONED_KEY } from '../common/auth/allow-unprovisioned.decorator';
+import { IdentityController } from './identity.controller';
 import { CapabilityGuard } from '../common/authorization/capability.guard';
 import { PrismaService } from '../common/database/prisma.service';
 import { ApiExceptionFilter } from '../common/errors/api-exception.filter';
@@ -264,6 +266,9 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     'ghost-token': 'uid-ghost',
     'unverified-token': 'uid-unverified',
     'pending-token': 'sub-pending',
+    'provision-token': 'uid-provision',
+    'provision-unavailable-token': 'uid-provision-unavailable',
+    'admin-uid-token': 'uid-adminacct',
   });
 
   beforeAll(async () => {
@@ -371,7 +376,10 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
         Object.entries(TOKEN_SUBJECTS).map(([token, uid]) => [
           token,
           {
-            kind: 'valid' as const,
+            kind:
+              token === 'provision-unavailable-token'
+                ? ('unavailable-when-checked' as const)
+                : ('valid' as const),
             identity: validIdentity({
               firebaseUid: uid,
               email: `${uid}@example.test`,
@@ -459,6 +467,104 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
       .get('/users/me')
       .set('Authorization', 'Bearer pending-token')
       .expect(401);
+  });
+
+  it('POST /users/me/provision creates once (201), then returns existing profile (200)', async () => {
+    const created = await request(app!.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer provision-token')
+      .send({ displayName: 'Provisioned Via Http' })
+      .expect(201);
+    expect(created.body).toMatchObject({
+      email: 'uid-provision@example.test',
+      displayName: 'Provisioned Via Http',
+      capabilities: ['CUSTOMER'],
+    });
+    expect(created.body.id).toBeTruthy();
+    expect(created.body).not.toHaveProperty('firebaseUid');
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-provision' } })).toBe(1);
+
+    const repeat = await request(app!.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer provision-token')
+      .send({ displayName: 'Provisioned Via Http' })
+      .expect(200);
+    expect(repeat.body.id).toBe(created.body.id);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-provision' } })).toBe(1);
+
+    const me = await request(app!.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer provision-token')
+      .expect(200);
+    expect(me.body.id).toBe(created.body.id);
+  });
+
+  it('concurrent provisioning creates exactly one row (one 201, rest 200)', async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        request(app!.getHttpServer())
+          .post('/users/me/provision')
+          .set('Authorization', 'Bearer provision-token')
+          .send({ displayName: 'Concurrent' }),
+      ),
+    );
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 200, 200, 201]);
+    expect(new Set(responses.map((r) => r.body.id)).size).toBe(1);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-provision' } })).toBe(1);
+  });
+
+  it('provisioning rejects unverified (403 email_not_verified), pending (401), admin UID and outage (503)', async () => {
+    const unverified = await request(app!.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer unverified-token')
+      .send({ displayName: 'Nope' })
+      .expect(403);
+    expect(unverified.body.code).toBe('email_not_verified');
+
+    await request(app!.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer pending-token')
+      .send({ displayName: 'Nope' })
+      .expect(401);
+
+    await prisma.adminAccount.create({
+      data: { firebaseUid: 'uid-adminacct', email: 'uid-adminacct@example.test' },
+    });
+    const adminUid = await request(app!.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer admin-uid-token')
+      .send({ displayName: 'Nope' })
+      .expect(403);
+    expect(adminUid.body.code).toBe('provisioning_required');
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-adminacct' } })).toBe(0);
+
+    await request(app!.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer provision-unavailable-token')
+      .send({ displayName: 'Nope' })
+      .expect(503);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-provision-unavailable' } })).toBe(0);
+  });
+
+  it('provisioning validates displayName (400 for blank, missing, over-long or undeclared fields)', async () => {
+    for (const body of [{}, { displayName: '   ' }, { displayName: 'x'.repeat(151) }, { displayName: 'Ok', role: 'ADMIN' }]) {
+      const response = await request(app!.getHttpServer())
+        .post('/users/me/provision')
+        .set('Authorization', 'Bearer provision-token')
+        .send(body)
+        .expect(400);
+      expect(response.body.code).toBe('VALIDATION_FAILED');
+    }
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-provision' } })).toBe(0);
+  });
+
+  it('marks @AllowUnprovisioned only on provision/delete handlers', () => {
+    const provisionMeta = Reflect.getMetadata(ALLOW_UNPROVISIONED_KEY, IdentityController.prototype.provision);
+    const deleteMeta = Reflect.getMetadata(ALLOW_UNPROVISIONED_KEY, IdentityController.prototype.deleteAccount);
+    const getMeta = Reflect.getMetadata(ALLOW_UNPROVISIONED_KEY, IdentityController.prototype.currentProfile);
+    expect(provisionMeta).toBe(true);
+    expect(deleteMeta).toBe(true);
+    expect(getMeta).toBeUndefined();
   });
 
   it('rejects malformed resource input with 400', async () => {

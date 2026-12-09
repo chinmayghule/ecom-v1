@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { VerifiedFirebaseIdentity } from '../common/auth/auth.types';
+import { BadRequestException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../common/database/prisma.service';
+import {
+  createFakeFirebaseVerifier,
+  validIdentity,
+} from '../test/fixtures/firebase-verifier.fixture';
 import { IdentityRepository } from './identity.repository';
 import { IdentityService } from './identity.service';
 
@@ -194,6 +199,134 @@ describe('IdentityService.resolveVerifiedIdentity — read-only (real PostgreSQL
     });
     expect(result.user?.lifecycleStatus).toBe('DELETION_PENDING');
     expect(await prisma.user.count({ where: { firebaseUid: 'uid-pending-1' } })).toBe(1);
+  });
+
+  it('provisions exactly one row for a verified identity and returns the minimal profile', async () => {
+    const verifier = createFakeFirebaseVerifier({
+      tokens: {
+        'provision-token': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-prov-1', email: 'prov@example.test' }),
+        },
+      },
+      users: {
+        'uid-prov-1': {
+          uid: 'uid-prov-1',
+          email: 'prov@example.test',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    const result = await service.provision(
+      { token: 'provision-token', displayName: '  Provisioned User  ' },
+      verifier,
+    );
+    expect(result.created).toBe(true);
+    expect(result.profile.email).toBe('prov@example.test');
+    expect(result.profile.displayName).toBe('Provisioned User');
+    expect(result.profile.capabilities).toEqual(['CUSTOMER']);
+    expect(result.profile.id).toBeTruthy();
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-prov-1' } })).toBe(1);
+    expect(verifier.verifyCalls).toContainEqual({ token: 'provision-token', checkRevoked: true });
+  });
+
+  it('repeat and concurrent provisioning return the existing profile with exactly one row', async () => {
+    const verifier = createFakeFirebaseVerifier({
+      tokens: {
+        'provision-token': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-prov-2', email: 'prov2@example.test' }),
+        },
+      },
+      users: {
+        'uid-prov-2': {
+          uid: 'uid-prov-2',
+          email: 'prov2@example.test',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    const input = { token: 'provision-token', displayName: 'Race User' };
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => service.provision(input, verifier)),
+    );
+    expect(new Set(results.map((result) => result.profile.id)).size).toBe(1);
+    expect(results.filter((result) => result.created)).toHaveLength(1);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-prov-2' } })).toBe(1);
+
+    const repeat = await service.provision(input, verifier);
+    expect(repeat.created).toBe(false);
+    expect(repeat.profile.id).toBe(results[0]?.profile.id);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-prov-2' } })).toBe(1);
+  });
+
+  it('rejects unverified email, admin UID, pending deletion, missing user, outage and blank name', async () => {
+    const makeVerifier = (
+      uid: string,
+      overrides: Partial<import('../common/auth/auth.types').VerifiedFirebaseIdentity> = {},
+      tokenKind: 'valid' | 'unavailable-when-checked' = 'valid',
+      includeUser = true,
+    ) =>
+      createFakeFirebaseVerifier({
+        tokens: {
+          't': {
+            kind: tokenKind,
+            identity: validIdentity({ firebaseUid: uid, email: `${uid}@example.test`, ...overrides }),
+          } as never,
+        },
+        users: includeUser
+          ? { [uid]: { uid, email: `${uid}@example.test`, emailVerified: true, disabled: false } }
+          : {},
+      });
+
+    await expect(
+      service.provision(
+        { token: 't', displayName: 'Nope' },
+        makeVerifier('uid-unverified', { emailVerified: false }),
+      ),
+    ).rejects.toMatchObject({ message: 'email_not_verified' });
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-unverified' } })).toBe(0);
+
+    await prisma.adminAccount.create({
+      data: { firebaseUid: 'uid-adminacct', email: 'adminacct@example.test' },
+    });
+    await expect(
+      service.provision({ token: 't', displayName: 'Admin' }, makeVerifier('uid-adminacct')),
+    ).rejects.toMatchObject({ message: 'provisioning_required' });
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-adminacct' } })).toBe(0);
+
+    const pending = await prisma.user.create({
+      data: { firebaseUid: 'uid-pending-prov', lifecycleStatus: 'DELETION_PENDING' },
+      select: { id: true },
+    });
+    await prisma.pendingDeletion.create({ data: { userId: pending.id } });
+    await expect(
+      service.provision({ token: 't', displayName: 'Pending' }, makeVerifier('uid-pending-prov')),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    await expect(
+      service.provision(
+        { token: 't', displayName: 'Ghost' },
+        makeVerifier('uid-missing', {}, 'valid', false),
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-missing' } })).toBe(0);
+
+    await expect(
+      service.provision(
+        { token: 't', displayName: 'Down' },
+        makeVerifier('uid-down', {}, 'unavailable-when-checked'),
+      ),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-down' } })).toBe(0);
+
+    await expect(
+      service.provision({ token: 't', displayName: '   ' }, makeVerifier('uid-blank')),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-blank' } })).toBe(0);
+    expect(ForbiddenException).toBeDefined();
   });
 
   it('grant/revoke capability still operate on an explicitly seeded user', async () => {
