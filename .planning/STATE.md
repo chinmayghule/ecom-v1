@@ -4,7 +4,7 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 stopped_at: Phase 1.2 context gathered
-last_updated: "2026-12-09T08:24:57.141Z"
+last_updated: "2026-12-09T08:30:40.550Z"
 last_activity: 2026-12-09
 progress:
   total_phases: 9
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 01.2 (baseline-reconciliation-firebase-migration) — EXECUTING
-Plan: 3 of 8
+Plan: 4 of 8
 Status: Ready to execute
 Last activity: 2026-12-09
 
@@ -60,6 +60,7 @@ Progress: [██████░░░░] 64%
 | Phase 01 P09 | 15min | 3 tasks | 12 files |
 | Phase 01.2 P01 | ~10min | 2 tasks | 3 files |
 | Phase 01.2 P02 | 35min | 2 tasks | 33 files |
+| Phase 01.2 P03 | ~5min | 2 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -106,6 +107,7 @@ Recent decisions affecting current work:
 - [Phase 01]: Vite+ format debt is recorded in deferred-items.md, not mass-reformatted; the enforced check runs lint with strict typecheck as an explicit API step — Pre-existing formatting differences are out of scope for the integration-proof plan and touch owner-managed files
 - [Phase ?]: [01.2-01] firebase-admin@14.5.1 + firebase-tools@15.37.0 exact pins owner-approved 2026-12-09 per ADR-016 age rule; nothing installed in Plan 01
 - [Phase ?]: [01.2-02] Migration 0002 + FIREBASE_TOKEN_VERIFIER seam landed; interim legacy bridge until Plans 03/05/06
+- [Phase ?]: [01.2-03] Explicit provisioning live: guard read-only (403 provisioning_required/email_not_verified), POST /users/me/provision 201 first/200 repeat race-safe behind checkRevoked+getUser; verify:phase-01 not green until Plans 05/06 rewrite lifecycle/acceptance suites (15 known interim failures)
 
 ### Pending Todos
 
@@ -132,6 +134,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T08:24:41.037Z
+Last session: 2026-12-09T08:30:21.494Z
 Stopped at: Phase 1.2 context gathered
 Resume file: None

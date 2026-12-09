@@ -86,7 +86,7 @@ Notes:
 Plans:
 - [x] 01.2-01-PLAN.md — Workstream A conformity report (A1–A13, baseline 410430a) + blocking owner approval of firebase-admin@14.5.1 / firebase-tools exact pins (D-15, D-19)
 - [x] 01.2-02-PLAN.md — Install approved pins; Prisma `0002` migration (firebase_uid, AdminAccount, PendingDeletion, D-10 trigger, drop Clerk/tombstone) + db:test proof; FIREBASE_TOKEN_VERIFIER seam + env swap (D-17, D-10, D-16)
-- [ ] 01.2-03-PLAN.md — Read-only guard (no auto-provisioning), locked 401/403 codes, explicit POST /users/me/provision (D-06, D-07, AUTH-01/04)
+- [x] 01.2-03-PLAN.md — Read-only guard (no auto-provisioning), locked 401/403 codes, explicit POST /users/me/provision (D-06, D-07, AUTH-01/04)
 - [ ] 01.2-04-PLAN.md — AdminAccount bootstrap-only env seed, AdminAuthGuard principal separation, last-admin guard; fixture routes only (D-11, D-12, AUTH-05)
 - [ ] 01.2-05-PLAN.md — Local-first deletion (204/202), orphan placeholder, durable 60s pending-deletion sweep (D-05, D-13, AUTH-06)
 - [ ] 01.2-06-PLAN.md — Firebase Auth emulator spec (real Admin SDK) in verify gate; purge Clerk from runtime/config/Compose/CI/tests (D-14, D-16)
@@ -291,7 +291,7 @@ Notes:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Platform Foundation & Identity | 9/9 | Complete   | 2026-11-17 |
-| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 2/8 | In Progress|  |
+| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 3/8 | In Progress|  |
 | 2. Gallery, Stores & Catalogue | 0/TBD | Not started | - |
 | 3. Cart, Checkout, Payments & Orders | 0/TBD | Not started | - |
 | 3.1. In-App Notifications (Backend) (INSERTED) | 0/TBD | Not started | - |
