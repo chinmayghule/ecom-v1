@@ -34,7 +34,7 @@ export CLERK_AUDIENCE=clerk.example.test
 export ADMIN_EMAILS=owner@example.test
 export TOMBSTONE_SECRET=local_verify_tombstone_secret
 
-log '==> [1/6] Vite+ check (lint; strict TS typecheck is an explicit API gate step)'
+log '==> [1/7] Vite+ check (lint; strict TS typecheck is an explicit API gate step)'
 pnpm run check
 
 # ---- disposable PostgreSQL for the single db:deploy entrypoint -------------
@@ -57,7 +57,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-log "==> [2/6] Provisioning disposable PostgreSQL on port ${PORT} for db:deploy"
+log "==> [2/7] Provisioning disposable PostgreSQL on port ${PORT} for db:deploy"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   MODE=docker
   docker run -d --rm --name "$CONTAINER" \
@@ -89,21 +89,29 @@ done
 DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" \
   pnpm --filter @ecom-v1/api db:deploy
 
-log '==> [3/6] Releasing the disposable db:deploy database'
+log '==> [3/7] Releasing the disposable db:deploy database'
 cleanup
 trap - EXIT
 
-log '==> [4/6] API bundle: prisma generate + typecheck + build + db:test (apply/reset/re-apply) + full suite'
+log '==> [4/7] API bundle: prisma generate + typecheck + build + db:test (apply/reset/re-apply) + full suite'
 pnpm --filter @ecom-v1/api verify
 
-log '==> [5/6] Compose configuration check'
+log '==> [5/7] Compose configuration check'
 docker compose config --quiet
 
-log '==> [6/6] Compose build check'
+log '==> [6/7] Compose build check'
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   docker compose build api
 else
   log 'SKIP: docker compose build api — Docker daemon unavailable here; configuration validated above. No Compose runtime pass is claimed.'
 fi
+
+log '==> [7/7] Firebase Auth emulator spec (real Admin SDK, D-14; demo project, zero secrets)'
+EMULATOR_LOG="${BASE_TMP}/ecom-v1-emulator-spec-$$.log"
+pnpm --filter @ecom-v1/api exec firebase emulators:exec --only auth --project demo-ecom-test "pnpm --filter @ecom-v1/api exec vitest run src/identity/firebase-emulator.e2e-spec.ts" 2>&1 | tee "$EMULATOR_LOG"
+# Fail loudly if the suite was skipped instead of running (D-14 proof).
+grep -q "firebase-emulator.e2e-spec.ts" "$EMULATOR_LOG" || die "emulator spec did not run"
+grep -Eq "Tests[[:space:]]+[1-9][0-9]* passed" "$EMULATOR_LOG" || die "emulator spec was skipped or ran no tests"
+rm -f "$EMULATOR_LOG"
 
 log '==> Phase 1 local gate PASSED'

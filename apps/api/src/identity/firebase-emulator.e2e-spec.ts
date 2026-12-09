@@ -95,6 +95,13 @@ describe.skipIf(!EMULATOR_HOST)('Firebase Auth emulator (real Admin SDK)', () =>
   }
 
   beforeAll(() => {
+    // The shared setup's env defaults are applied per-test, after beforeAll;
+    // the real verifier validates env at construction, so self-contain the
+    // non-secret placeholders here (no database is contacted by this spec).
+    process.env['DATABASE_URL'] ??= 'postgresql://test@127.0.0.1:5432/ecom_test';
+    process.env['DIRECT_URL'] ??= 'postgresql://test@127.0.0.1:5432/ecom_test';
+    process.env['FIREBASE_PROJECT_ID'] ??= PROJECT_ID;
+    process.env['CORS_ORIGINS'] ??= 'http://localhost:3000';
     // Restore the host if the shared setup cleared it for this test.
     if (EMULATOR_HOST !== undefined) {
       process.env['FIREBASE_AUTH_EMULATOR_HOST'] = EMULATOR_HOST;
@@ -177,14 +184,23 @@ describe.skipIf(!EMULATOR_HOST)('Firebase Auth emulator (real Admin SDK)', () =>
     if (typeof authTimeSeconds !== 'number') {
       throw new Error('id token carries no numeric auth_time');
     }
-    await verifier.revokeRefreshTokens(fixture.uid);
     // Bounded condition poll (divergence 3): revocation is second-granular,
-    // so wait until the provider-side watermark actually passes auth_time.
+    // so a revoke issued in the same second as sign-in leaves
+    // tokensValidAfterTime == auth_time*1000. Re-issuing revoke until the
+    // provider-side watermark actually passes auth_time is the condition
+    // wait RESEARCH prescribes (never a fixed sleep-and-hope).
     let advanced = false;
     for (let attempt = 0; attempt < REVOCATION_POLL_ATTEMPTS; attempt += 1) {
+      await verifier.revokeRefreshTokens(fixture.uid);
       const record = await getAuth().getUser(fixture.uid);
-      const validAfter = record.tokensValidAfterTime;
-      if (validAfter !== undefined && validAfter > authTimeSeconds * 1000) {
+      const rawValidAfter: unknown = record.tokensValidAfterTime;
+      // firebase-admin 14.5.1 surfaces this watermark as an HTTP-date string
+      // against the emulator (verified by probe); normalize to epoch ms.
+      const validAfterMs =
+        typeof rawValidAfter === 'number'
+          ? rawValidAfter
+          : Date.parse(String(rawValidAfter));
+      if (Number.isFinite(validAfterMs) && validAfterMs > authTimeSeconds * 1000) {
         advanced = true;
         break;
       }

@@ -25,10 +25,15 @@ for (const key of Object.keys(TEST_ENV_DEFAULTS)) {
 }
 
 const OPTIONAL_ENV_KEYS_TO_CLEAR = [
-  'FIREBASE_AUTH_EMULATOR_HOST',
   'FIREBASE_SERVICE_ACCOUNT_JSON',
   'BOOTSTRAP_ADMIN_EMAIL',
 ] as const;
+
+// The emulator host is harness-provided (firebase emulators:exec sets it for
+// the firebase-emulator spec): preserve a value present at load time instead
+// of clearing it, so that one suite can run against the real emulator. When
+// it is absent (every ordinary run) it stays absent.
+const ORIGINAL_EMULATOR_HOST = process.env['FIREBASE_AUTH_EMULATOR_HOST'];
 
 beforeEach(() => {
   for (const [key, value] of Object.entries(TEST_ENV_DEFAULTS)) {
@@ -36,6 +41,11 @@ beforeEach(() => {
   }
   for (const key of OPTIONAL_ENV_KEYS_TO_CLEAR) {
     delete process.env[key];
+  }
+  if (ORIGINAL_EMULATOR_HOST !== undefined) {
+    process.env['FIREBASE_AUTH_EMULATOR_HOST'] = ORIGINAL_EMULATOR_HOST;
+  } else {
+    delete process.env['FIREBASE_AUTH_EMULATOR_HOST'];
   }
 });
 
