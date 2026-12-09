@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-stopped_at: Completed 01.2-11-PLAN.md
-last_updated: "2026-12-09T09:45:45.971Z"
+status: ready_to_plan
+stopped_at: Phase 01.2 complete (11/11) — ready to discuss Phase 2
+last_updated: 2026-12-09T09:47:53.410Z
 last_activity: 2026-12-09
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 14
-  completed_plans: 9
+  completed_plans: 20
   percent: 11
 ---
 
@@ -23,13 +23,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** A customer can buy a merchant's product through a safe, backend-enforced checkout (authoritative totals, validated inventory, deterministic mock payment with honest unknown-outcome handling), and the order is correctly visible and actionable to the right merchant — with ownership and authorization enforced server-side throughout.
-**Current focus:** Phase 01.2 — baseline-reconciliation-firebase-migration
+**Current focus:** Phase 2 — gallery, stores & catalogue
 
 ## Current Position
 
-Phase: 01.2 (baseline-reconciliation-firebase-migration) — EXECUTING
-Plan: 11 of 11 complete (gap closure Plans 09–11 after gaps_found verification)
-Status: Gap closure complete — 01.2-11 complete (HIGH-03 + MEDIUM-03, A3 discharged in record); pending re-verification
+Phase: 2
+Plan: Not started
+Status: Ready to plan
 Last activity: 2026-12-09
 
 Progress: [██████░░░░] 64%
@@ -38,7 +38,7 @@ Progress: [██████░░░░] 64%
 
 **Velocity:**
 
-- Total plans completed: 0
+- Total plans completed: 11
 - Average duration: —
 - Total execution time: —
 
@@ -46,7 +46,7 @@ Progress: [██████░░░░] 64%
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| - | - | - | - |
+| 01.2 | 11 | - | - |
 
 *Updated after each plan completion*
 | Phase 01 P01 | 3min | 3 tasks | 1 files |
