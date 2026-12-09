@@ -14,7 +14,9 @@ const BASE_ENV: NodeJS.ProcessEnv = {
 };
 
 const EMULATOR_HOST = '127.0.0.1:9099';
-const PRIVATE_KEY_SENTINEL = 'sentinel-private-key-value';
+// IN-08: PEM-shaped so the well-shaped fixture passes the startup shape check.
+const PRIVATE_KEY_SENTINEL =
+  '-----BEGIN PRIVATE KEY-----\\nsentinel-private-key-value\\n-----END PRIVATE KEY-----';
 const CLIENT_EMAIL_SENTINEL = 'sentinel-client@example.test';
 const MISMATCHED_PROJECT_SENTINEL = 'sentinel-other-project';
 
@@ -22,6 +24,7 @@ function serviceAccountJson(
   overrides: Record<string, unknown> = {},
 ): string {
   return JSON.stringify({
+    type: 'service_account',
     private_key: PRIVATE_KEY_SENTINEL,
     client_email: CLIENT_EMAIL_SENTINEL,
     project_id: 'demo-ecom-test',
@@ -70,6 +73,24 @@ describe('validateEnv emulator/NODE_ENV rules', () => {
       const error = expectConfigurationError(env);
       expect(error.invalidKeys).toEqual(['FIREBASE_AUTH_EMULATOR_HOST']);
     }
+  });
+
+  it('IN-08: rejects emulator ports 0 and above 65535, accepts 65535', () => {
+    for (const host of ['127.0.0.1:0', '127.0.0.1:65536', '127.0.0.1:99999']) {
+      const error = expectConfigurationError({
+        ...BASE_ENV,
+        NODE_ENV: 'test',
+        FIREBASE_AUTH_EMULATOR_HOST: host,
+      });
+      expect(error.invalidKeys).toEqual(['FIREBASE_AUTH_EMULATOR_HOST']);
+      expect(error.message).not.toContain(host);
+    }
+    const config = validateEnv({
+      ...BASE_ENV,
+      NODE_ENV: 'test',
+      FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:65535',
+    });
+    expect(config.firebaseAuthEmulatorHost).toBe('127.0.0.1:65535');
   });
 
   it('accepts the emulator host in development and test', () => {
@@ -137,6 +158,35 @@ describe('validateEnv credential rules', () => {
     });
     expect(error.invalidKeys).toEqual(['FIREBASE_SERVICE_ACCOUNT_JSON']);
     expect(error.message).not.toContain(PRIVATE_KEY_SENTINEL);
+  });
+
+  it('IN-08: rejects a non-PEM private key, wrong type, and implausible client_email', () => {
+    const garbagePem = expectConfigurationError({
+      ...BASE_ENV,
+      NODE_ENV: 'production',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson({
+        private_key: 'sentinel-not-a-pem',
+      }),
+    });
+    expect(garbagePem.invalidKeys).toEqual(['FIREBASE_SERVICE_ACCOUNT_JSON']);
+    expect(garbagePem.message).not.toContain('sentinel-not-a-pem');
+
+    const wrongType = expectConfigurationError({
+      ...BASE_ENV,
+      NODE_ENV: 'production',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson({ type: 'authorized_user' }),
+    });
+    expect(wrongType.invalidKeys).toEqual(['FIREBASE_SERVICE_ACCOUNT_JSON']);
+
+    const implausibleEmail = expectConfigurationError({
+      ...BASE_ENV,
+      NODE_ENV: 'production',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson({
+        client_email: 'sentinel-not-an-email',
+      }),
+    });
+    expect(implausibleEmail.invalidKeys).toEqual(['FIREBASE_SERVICE_ACCOUNT_JSON']);
+    expect(implausibleEmail.message).not.toContain('sentinel-not-an-email');
   });
 
   it('accepts a well-shaped service account matching the configured project', () => {

@@ -16,8 +16,19 @@ export const DATABASE_POOL_MAX = 5;
 export const DATABASE_ACQUIRE_TIMEOUT_MS = 5_000;
 export const DATABASE_IDLE_TIMEOUT_MS = 10_000;
 
-/** Bare host:port emulator host (no scheme — the Admin SDK requires this form). */
-const EMULATOR_HOST_PATTERN = /^[A-Za-z0-9.-]+:\d{1,5}$/;
+/**
+ * Bare host:port emulator host (no scheme — the Admin SDK requires this form).
+ * IN-08: the port group excludes 0 (`[1-9]\d{0,4}`) and validateEnv applies
+ * the numeric `<= 65535` bound, so `host:0`/`host:99999` fail at startup
+ * instead of obscurely at SDK connection time.
+ */
+const EMULATOR_HOST_PATTERN = /^[A-Za-z0-9.-]+:([1-9]\d{0,4})$/;
+const MAX_EMULATOR_PORT = 65_535;
+
+/** IN-08: PEM-shaped service-account private key (Firebase SA keys). */
+const PRIVATE_KEY_PEM_PATTERN = /-----BEGIN PRIVATE KEY-----/;
+/** IN-08: plausible client_email shape for a service account. */
+const CLIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const REQUIRED_ENV_KEYS = [
   'DATABASE_URL',
@@ -141,7 +152,8 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const normalizedNodeEnv = parsed.NODE_ENV?.trim().toLowerCase();
   const emulatorHost = parsed.FIREBASE_AUTH_EMULATOR_HOST?.trim();
   if (emulatorHost !== undefined) {
-    if (!EMULATOR_HOST_PATTERN.test(emulatorHost)) {
+    const portMatch = EMULATOR_HOST_PATTERN.exec(emulatorHost);
+    if (portMatch === null || Number(portMatch[1]) > MAX_EMULATOR_PORT) {
       throw new ConfigurationError(['FIREBASE_AUTH_EMULATOR_HOST']);
     }
     if (!ALLOWED_EMULATOR_NODE_ENVS.has(normalizedNodeEnv ?? '')) {
@@ -161,9 +173,15 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
         const record = value as Record<string, unknown>;
         const nonEmptyString = (field: unknown): field is string =>
           typeof field === 'string' && field.trim().length > 0;
+        // IN-08: shape must be plausible enough to fail HERE, at startup,
+        // not lazily inside cert(...) on the first authenticated request:
+        // PEM-shaped key, email-shaped client_email, typed service account.
         valid =
           nonEmptyString(record['private_key']) &&
+          PRIVATE_KEY_PEM_PATTERN.test(record['private_key']) &&
           nonEmptyString(record['client_email']) &&
+          CLIENT_EMAIL_PATTERN.test(record['client_email'].trim()) &&
+          record['type'] === 'service_account' &&
           nonEmptyString(record['project_id']) &&
           record['project_id'].trim() === parsed.FIREBASE_PROJECT_ID.trim();
       }
