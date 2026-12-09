@@ -83,4 +83,20 @@ describe('FirebaseTokenVerifierService app singleton', () => {
     expect(authOf(first)).toBe(authOf(second));
     expect(getApps().length).toBeLessThanOrEqual(before + 1);
   });
+
+  it('IN-07: refuses to reuse an existing app bound to a different project', () => {
+    const config = validateEnv(BASE_ENV);
+    const mismatched = new FirebaseTokenVerifierService({
+      ...config,
+      firebaseProjectId: 'another-project',
+    });
+    const authOf = (service: FirebaseTokenVerifierService) =>
+      (service as unknown as { auth(): unknown }).auth();
+    expect(() => authOf(mismatched)).toThrow(ConfigurationError);
+    try {
+      authOf(mismatched);
+    } catch (error) {
+      expect((error as ConfigurationError).invalidKeys).toEqual(['FIREBASE_PROJECT_ID']);
+    }
+  });
 });

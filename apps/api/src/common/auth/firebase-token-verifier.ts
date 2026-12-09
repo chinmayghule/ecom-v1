@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth, type Auth } from 'firebase-admin/auth';
-import { validateEnv, type AppConfig } from '../config/env.validation';
+import { ConfigurationError, validateEnv, type AppConfig } from '../config/env.validation';
 import {
   FirebaseAuthInvalidError,
   FirebaseAuthUnavailableError,
@@ -79,12 +79,21 @@ export class FirebaseTokenVerifierService implements FirebaseTokenVerifier {
   }
 
   private auth(): Auth {
-    if (cachedAuth !== undefined) return cachedAuth;
     const existing = getApps();
-    let app: App;
     if (existing.length > 0) {
-      app = existing[0]!;
-    } else if (this.config.firebaseAuthEmulatorHost !== undefined) {
+      // IN-07: the first app initialized wins process-wide, so refuse to
+      // silently reuse an app bound to a different project than this
+      // service's config (credential-mode mismatches surface the same way
+      // via the project check in the common single-project deployment).
+      const app = existing[0]!;
+      if (app.options.projectId !== this.config.firebaseProjectId) {
+        throw new ConfigurationError(['FIREBASE_PROJECT_ID']);
+      }
+      cachedAuth ??= getAuth(app);
+      return cachedAuth;
+    }
+    let app: App;
+    if (this.config.firebaseAuthEmulatorHost !== undefined) {
       app = initializeApp({ projectId: this.config.firebaseProjectId });
     } else if (this.config.firebaseServiceAccountJson !== undefined) {
       const serviceAccount = JSON.parse(this.config.firebaseServiceAccountJson) as Record<
@@ -96,7 +105,10 @@ export class FirebaseTokenVerifierService implements FirebaseTokenVerifier {
         projectId: this.config.firebaseProjectId,
       });
     } else {
-      app = initializeApp({ projectId: this.config.firebaseProjectId });
+      // IN-07: no credential-less revival — an injected AppConfig without
+      // emulator host or service account fails closed here too (the
+      // validateEnv() constructor path already rejects it at startup).
+      throw new ConfigurationError(['FIREBASE_SERVICE_ACCOUNT_JSON']);
     }
     cachedAuth = getAuth(app);
     return cachedAuth;
