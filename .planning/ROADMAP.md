@@ -81,7 +81,17 @@ Notes:
   8. Hybrid session revocation is enforced: local account-state checks on every protected request, Firebase revocation checks on admin routes and sensitive operations, fail closed when a required privileged check is unavailable.
   9. API integration and role-matrix tests prove customer, merchant and admin authentication/authorization under Firebase, including cross-tenant denial; the OpenAPI contract and generated client reflect the new auth surface.
 
-**Plans**: TBD (Gate 0 baseline merge + est. 6–8 plans across two workstreams: Workstream A code-conformity audit of `apps/api`/`apps/web` fixing identity/admin deviations only; Workstream B Firebase Admin SDK + web client wiring and env/config; Prisma migration to `firebase_uid`, remove tombstone model, pending-deletion record and data migration; Firebase guard + explicit provisioning + hybrid revocation; admin `AdminAccount` + email-link sign-in + last-admin guard + single-admin recovery runbook; account deletion/lifecycle + orphan policy; API integration/role-matrix tests + OpenAPI/client; docs update)
+**Plans**: 8 plans (sequential per D-04 — one PR per plan, <1,000 lines each; Gate 0 satisfied per D-01, no web client per D-03/Phase 5)
+
+Plans:
+- [ ] 01.2-01-PLAN.md — Workstream A conformity report (A1–A13, baseline 410430a) + blocking owner approval of firebase-admin@14.5.1 / firebase-tools exact pins (D-15, D-19)
+- [ ] 01.2-02-PLAN.md — Install approved pins; Prisma `0002` migration (firebase_uid, AdminAccount, PendingDeletion, D-10 trigger, drop Clerk/tombstone) + db:test proof; FIREBASE_TOKEN_VERIFIER seam + env swap (D-17, D-10, D-16)
+- [ ] 01.2-03-PLAN.md — Read-only guard (no auto-provisioning), locked 401/403 codes, explicit POST /users/me/provision (D-06, D-07, AUTH-01/04)
+- [ ] 01.2-04-PLAN.md — AdminAccount bootstrap-only env seed, AdminAuthGuard principal separation, last-admin guard; fixture routes only (D-11, D-12, AUTH-05)
+- [ ] 01.2-05-PLAN.md — Local-first deletion (204/202), orphan placeholder, durable 60s pending-deletion sweep (D-05, D-13, AUTH-06)
+- [ ] 01.2-06-PLAN.md — Firebase Auth emulator spec (real Admin SDK) in verify gate; purge Clerk from runtime/config/Compose/CI/tests (D-14, D-16)
+- [ ] 01.2-07-PLAN.md — OpenAPI Firebase contract + deterministic baseline; role-matrix/acceptance completion (D-20, AUTH-01..06)
+- [ ] 01.2-08-PLAN.md — Docs slice: identity/ops docs to Firebase, Clerk historical, ADR-002 bootstrap addendum, GIT_WORKFLOW 1.2 exception (D-21, D-04)
 
 Notes:
 - **Gate 0.** The documentation baseline branch (`experiment/gsd-reconciliation-2026-12-09`) is merged before any Workstream work starts.
