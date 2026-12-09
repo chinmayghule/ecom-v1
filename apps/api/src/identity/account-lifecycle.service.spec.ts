@@ -9,6 +9,8 @@ import {
   FirebaseAuthUnavailableError,
   type FirebaseTokenVerifier,
 } from '../common/auth/auth.types';
+import { Prisma } from '@prisma/client';
+import { AccountLifecycleRepository } from './account-lifecycle.repository';
 import { AccountLifecycleService } from './account-lifecycle.service';
 import type { ProviderAccountDeletion } from './account-lifecycle.types';
 
@@ -195,5 +197,80 @@ describe('AccountLifecycleService — local-first deletion (D-13)', () => {
     expect(result.code).toBe('ACCOUNT_ANONYMIZED');
     expect(repo.beginDeletion).toHaveBeenCalledWith(UID);
     expect(repo.finalizeDeletion).toHaveBeenCalledWith('placeholder-user-id');
+  });
+});
+
+describe('AccountLifecycleRepository.beginDeletion — P2002 whole-transaction retry (MEDIUM-03)', () => {
+  function p2002(): Error {
+    return new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+      meta: { target: ['users_firebase_uid_key'] },
+    });
+  }
+
+  function txStub(
+    existing: { id: string; lifecycleStatus: string } | null,
+    createImpl: () => Promise<never>,
+  ) {
+    return {
+      user: {
+        findUnique: vi.fn(async () => existing),
+        create: vi.fn(createImpl),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      pendingDeletion: { upsert: vi.fn(async () => ({})) },
+      lifecycleEvent: { create: vi.fn(async () => ({})) },
+    };
+  }
+
+  it('P2002 loser retries whole transaction, re-reads winner, appends no second transition event', async () => {
+    const loserTx = txStub(null, async () => {
+      throw p2002();
+    });
+    const winnerTx = txStub({ id: 'winner-user', lifecycleStatus: 'DELETION_PENDING' }, async () => {
+      throw new Error('unreachable: retry must take the existing-user branch');
+    });
+    const queue = [loserTx, winnerTx];
+    const transaction = vi.fn(async (callback: (tx: unknown) => Promise<unknown>) =>
+      callback(queue.shift()),
+    );
+    const repository = new AccountLifecycleRepository({ $transaction: transaction } as never);
+
+    const result = await repository.beginDeletion(UID);
+
+    expect(result).toEqual({ userId: 'winner-user' });
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(winnerTx.pendingDeletion.upsert).toHaveBeenCalledTimes(1);
+    expect(winnerTx.lifecycleEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('exhausts the retry budget and then propagates the last P2002', async () => {
+    const error = p2002();
+    const txs = Array.from({ length: 3 }, () =>
+      txStub(null, async () => {
+        throw error;
+      }),
+    );
+    const queue = [...txs];
+    const transaction = vi.fn(async (callback: (tx: unknown) => Promise<unknown>) =>
+      callback(queue.shift()),
+    );
+    const repository = new AccountLifecycleRepository({ $transaction: transaction } as never);
+
+    await expect(repository.beginDeletion(UID)).rejects.toBe(error);
+    expect(transaction).toHaveBeenCalledTimes(3);
+  });
+
+  it('non-P2002 errors propagate immediately without retry', async () => {
+    const boom = new Error('boom');
+    const tx = txStub(null, async () => {
+      throw boom;
+    });
+    const transaction = vi.fn(async (callback: (t: unknown) => Promise<unknown>) => callback(tx));
+    const repository = new AccountLifecycleRepository({ $transaction: transaction } as never);
+
+    await expect(repository.beginDeletion(UID)).rejects.toBe(boom);
+    expect(transaction).toHaveBeenCalledTimes(1);
   });
 });

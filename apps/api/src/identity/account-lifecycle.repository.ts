@@ -1,5 +1,13 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/database/prisma.service';
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+/** Bounded whole-transaction retries for the orphan-placeholder race (MEDIUM-03). */
+const BEGIN_DELETION_MAX_ATTEMPTS = 3;
 
 /**
  * Focused persistence for local-first account deletion (ADR-004, D-08/D-09).
@@ -34,56 +42,74 @@ export class AccountLifecycleRepository {
    * placeholder user {firebaseUid only, DELETION_PENDING} in the same flow.
    */
   async beginDeletion(firebaseUid: string): Promise<{ readonly userId: string }> {
-    return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.user.findUnique({
-        where: { firebaseUid },
-        select: { id: true, lifecycleStatus: true },
-      });
+    // MEDIUM-03: two concurrent orphan deletions can both observe "no user"
+    // and race the placeholder insert; the loser gets P2002 on
+    // users_firebase_uid_key. PostgreSQL leaves the aborted transaction
+    // failed, so the catch MUST sit outside the $transaction callback: the
+    // whole transaction re-runs, the retry's findUnique sees the winner's
+    // DELETION_PENDING row, and the existing-user branch (transitioned
+    // guard) upserts idempotently with no second audit event. Non-P2002
+    // errors propagate unchanged; after the budget the last error propagates.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          const existing = await tx.user.findUnique({
+            where: { firebaseUid },
+            select: { id: true, lifecycleStatus: true },
+          });
 
-      let userId: string;
-      let transitioned = false;
-      if (existing === null) {
-        const created = await tx.user.create({
-          data: {
-            firebaseUid,
-            email: null,
-            displayName: null,
-            lifecycleStatus: 'DELETION_PENDING',
-          },
-          select: { id: true },
+          let userId: string;
+          let transitioned = false;
+          if (existing === null) {
+            const created = await tx.user.create({
+              data: {
+                firebaseUid,
+                email: null,
+                displayName: null,
+                lifecycleStatus: 'DELETION_PENDING',
+              },
+              select: { id: true },
+            });
+            userId = created.id;
+            transitioned = true;
+          } else {
+            userId = existing.id;
+            const updated = await tx.user.updateMany({
+              where: { id: userId, lifecycleStatus: { in: ['ACTIVE', 'DELETION_PENDING'] } },
+              data: {
+                lifecycleStatus: 'DELETION_PENDING',
+                email: null,
+                displayName: null,
+              },
+            });
+            transitioned = updated.count > 0 && existing.lifecycleStatus !== 'DELETION_PENDING';
+          }
+
+          await tx.pendingDeletion.upsert({
+            where: { userId },
+            create: { userId, attempts: 0, status: 'PENDING', nextAttemptAt: new Date() },
+            update: {},
+          });
+
+          if (transitioned) {
+            await tx.lifecycleEvent.create({
+              data: {
+                userId,
+                eventType: 'PROFILE_ANONYMIZED',
+                outcome: 'DELETION_PENDING',
+              },
+            });
+          }
+          return { userId };
         });
-        userId = created.id;
-        transitioned = true;
-      } else {
-        userId = existing.id;
-        const updated = await tx.user.updateMany({
-          where: { id: userId, lifecycleStatus: { in: ['ACTIVE', 'DELETION_PENDING'] } },
-          data: {
-            lifecycleStatus: 'DELETION_PENDING',
-            email: null,
-            displayName: null,
-          },
-        });
-        transitioned = updated.count > 0 && existing.lifecycleStatus !== 'DELETION_PENDING';
+      } catch (error: unknown) {
+        if (!isUniqueViolation(error) || attempt >= BEGIN_DELETION_MAX_ATTEMPTS) {
+          throw error;
+        }
+        // P2002 loser: retry the whole transaction; the winner row is now
+        // visible and the existing-user branch above resolves idempotently.
       }
-
-      await tx.pendingDeletion.upsert({
-        where: { userId },
-        create: { userId, attempts: 0, status: 'PENDING', nextAttemptAt: new Date() },
-        update: {},
-      });
-
-      if (transitioned) {
-        await tx.lifecycleEvent.create({
-          data: {
-            userId,
-            eventType: 'PROFILE_ANONYMIZED',
-            outcome: 'DELETION_PENDING',
-          },
-        });
-      }
-      return { userId };
-    });
+    }
   }
 
   /**

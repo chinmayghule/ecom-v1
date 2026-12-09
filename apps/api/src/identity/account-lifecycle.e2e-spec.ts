@@ -19,6 +19,8 @@ import { PrismaService } from '../common/database/prisma.service';
 import { ApiExceptionFilter } from '../common/errors/api-exception.filter';
 import { ApiValidationPipe } from '../common/validation/validation.pipe';
 import { createFakeFirebaseVerifier, validIdentity } from '../test/fixtures/firebase-verifier.fixture';
+import { AccountLifecycleRepository } from './account-lifecycle.repository';
+import { AccountLifecycleService } from './account-lifecycle.service';
 
 /**
  * Real-PostgreSQL evidence for local-first account deletion (Plan 01.2-05,
@@ -467,6 +469,70 @@ describe('account deletion lifecycle — local-first (real PostgreSQL)', () => {
     expect(
       await prisma.adminAccount.findUnique({ where: { firebaseUid: 'uid-admin' } }),
     ).not.toBeNull();
+  });
+
+  it('concurrent orphan deletions resolve idempotently: 1 user, 1 pending, 1 transition event (MEDIUM-03)', async () => {
+    const uid = 'uid-orphan-concurrent';
+    const repository = new AccountLifecycleRepository(prisma);
+    const failingDeleter = {
+      deleteProviderUser: vi.fn(async () => ({
+        status: 'FAILED' as const,
+        errorCode: 'auth/internal-error',
+      })),
+    };
+    const service = new AccountLifecycleService(repository, failingDeleter as never);
+    const verifier = {
+      verifyIdToken: vi.fn(async () => ({
+        firebaseUid: uid,
+        email: `${uid}@example.test`,
+        emailVerified: true,
+      })),
+      getUser: vi.fn(async () => ({
+        uid,
+        email: `${uid}@example.test`,
+        emailVerified: true,
+        disabled: false,
+      })),
+      deleteUser: vi.fn(async () => undefined),
+      revokeRefreshTokens: vi.fn(async () => undefined),
+    } as never;
+
+    const [first, second] = await Promise.all([
+      service.deleteAccount({ token: 't' }, verifier),
+      service.deleteAccount({ token: 't' }, verifier),
+    ]);
+    expect(first.code).toBe('DELETION_PENDING');
+    expect(second.code).toBe('DELETION_PENDING');
+
+    const users = await prisma.user.findMany({ where: { firebaseUid: uid } });
+    expect(users).toHaveLength(1);
+    expect(users[0]!.lifecycleStatus).toBe('DELETION_PENDING');
+    expect(await prisma.pendingDeletion.count({ where: { userId: users[0]!.id } })).toBe(1);
+    expect(
+      await prisma.lifecycleEvent.count({
+        where: {
+          userId: users[0]!.id,
+          eventType: 'PROFILE_ANONYMIZED',
+          outcome: 'DELETION_PENDING',
+        },
+      }),
+    ).toBe(1);
+
+    // Sequential repeat on the already-DELETION_PENDING orphan stays
+    // idempotent: resolves, still one row / one pending / one transition.
+    const repeated = await service.deleteAccount({ token: 't' }, verifier);
+    expect(repeated.code).toBe('DELETION_PENDING');
+    expect(await prisma.user.count({ where: { firebaseUid: uid } })).toBe(1);
+    expect(await prisma.pendingDeletion.count({ where: { userId: users[0]!.id } })).toBe(1);
+    expect(
+      await prisma.lifecycleEvent.count({
+        where: {
+          userId: users[0]!.id,
+          eventType: 'PROFILE_ANONYMIZED',
+          outcome: 'DELETION_PENDING',
+        },
+      }),
+    ).toBe(1);
   });
 
   it('accepts no client-supplied target: another user deletes only themselves', async () => {
