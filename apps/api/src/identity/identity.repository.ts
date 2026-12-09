@@ -5,7 +5,7 @@ import { PrismaService } from '../common/database/prisma.service';
 
 /**
  * Keyed permanent tombstone digest (owner resolution 2026-11-17): an HMAC of
- * the Clerk external subject with a server-side secret. No raw Clerk subject,
+ * the Firebase UID with a server-side secret. No raw Firebase UID,
  * email or other PII is ever stored in the tombstone table. Plan 08 writes the
  * same digest in the same transaction as anonymization.
  *
@@ -14,21 +14,21 @@ import { PrismaService } from '../common/database/prisma.service';
  * would re-open deleted subjects. Rotation requires a key-version migration
  * that re-hashes all existing tombstones (see docs/identity/account-deletion.md).
  */
-export function subjectDigestFor(clerkSubject: string, tombstoneSecret: string): string {
-  return createHmac('sha256', tombstoneSecret).update(clerkSubject, 'utf8').digest('hex');
+export function subjectDigestFor(firebaseUid: string, tombstoneSecret: string): string {
+  return createHmac('sha256', tombstoneSecret).update(firebaseUid, 'utf8').digest('hex');
 }
 
 export interface LocalUserRecord {
   readonly id: string;
-  readonly clerkSubject: string | null;
+  readonly firebaseUid: string | null;
   readonly email: string | null;
   readonly displayName: string | null;
-  readonly lifecycleStatus: 'ACTIVE' | 'CLOSURE_REQUESTED' | 'CLOSURE_ACCEPTED' | 'ANONYMIZED';
+  readonly lifecycleStatus: 'ACTIVE' | 'DELETION_PENDING' | 'ANONYMIZED';
   readonly capabilities: ReadonlyArray<{ readonly capability: ApplicationCapability }>;
 }
 
 export interface CreateLocalUserInput {
-  readonly clerkSubject: string;
+  readonly firebaseUid: string;
   readonly email: string;
   readonly displayName: string;
   readonly grantAdmin: boolean;
@@ -36,7 +36,7 @@ export interface CreateLocalUserInput {
 
 const USER_SELECT = {
   id: true,
-  clerkSubject: true,
+  firebaseUid: true,
   email: true,
   displayName: true,
   lifecycleStatus: true,
@@ -52,17 +52,16 @@ const USER_SELECT = {
 export class IdentityRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async isTombstoned(subjectDigest: string): Promise<boolean> {
-    const row = await this.prisma.identityTombstone.findUnique({
-      where: { subjectDigest },
-      select: { id: true },
-    });
-    return row !== null;
+  async isTombstoned(_subjectDigest: string): Promise<boolean> {
+    // Interim (Plan 01.2-02): IdentityTombstone model/table dropped in 0002.
+    // Pending-deletion denial replaces this check in Plan 05; return false so
+    // the not-yet-rewritten lifecycle flow still compiles/runs read-only.
+    return false;
   }
 
-  async findByClerkSubject(clerkSubject: string): Promise<LocalUserRecord | undefined> {
+  async findByFirebaseUid(firebaseUid: string): Promise<LocalUserRecord | undefined> {
     const row = await this.prisma.user.findUnique({
-      where: { clerkSubject },
+      where: { firebaseUid },
       select: USER_SELECT,
     });
     return row ?? undefined;
@@ -72,7 +71,7 @@ export class IdentityRepository {
   async createUser(input: CreateLocalUserInput): Promise<LocalUserRecord> {
     return this.prisma.user.create({
       data: {
-        clerkSubject: input.clerkSubject,
+        firebaseUid: input.firebaseUid,
         email: input.email,
         displayName: input.displayName,
         capabilities: {

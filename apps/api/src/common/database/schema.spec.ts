@@ -145,14 +145,16 @@ beforeAll(async () => {
   }
   disposable = provisionLocalCluster(await pickFreePort());
   dbUrl = disposable.url;
-  const migrationPath = resolve(
-    __dirname,
-    '../../../prisma/migrations/0001_identity_foundation/migration.sql',
-  );
-  if (!existsSync(migrationPath)) {
-    throw new Error(`Committed migration is missing: ${migrationPath}`);
+  for (const migrationName of ['0001_identity_foundation', '0002_firebase_identity']) {
+    const migrationPath = resolve(
+      __dirname,
+      `../../../prisma/migrations/${migrationName}/migration.sql`,
+    );
+    if (!existsSync(migrationPath)) {
+      throw new Error(`Committed migration is missing: ${migrationPath}`);
+    }
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, dbUrl]);
   }
-  run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, dbUrl]);
 });
 
 afterAll(() => {
@@ -163,16 +165,16 @@ beforeEach(async () => {
   await withClient(async (client) => {
     await client.query(
       'TRUNCATE TABLE lifecycle_events, orders, stores, user_capabilities, ' +
-        'identity_tombstones, gallery_assets, users RESTART IDENTITY',
+        'pending_deletions, admin_accounts, gallery_assets, users RESTART IDENTITY',
     );
   });
 });
 
 describe('identity foundation migration on a real PostgreSQL database', () => {
-  it('rejects a shared Clerk subject while a stable user id keeps its store and order references', async () => {
+  it('rejects a shared Firebase UID while a stable user id keeps its store and order references', async () => {
     await withClient(async (client) => {
       const user = await client.query<{ id: string }>(
-        "INSERT INTO users (clerk_subject, email, display_name, lifecycle_status) " +
+        "INSERT INTO users (firebase_uid, email, display_name, lifecycle_status) " +
           "VALUES ('sub-shared-1', 'one@example.test', 'One', 'ACTIVE') RETURNING id",
       );
       const userId = user.rows[0]!.id;
@@ -180,7 +182,7 @@ describe('identity foundation migration on a real PostgreSQL database', () => {
       await expectPgError(
         () =>
           client.query(
-            "INSERT INTO users (clerk_subject, email, display_name) " +
+            "INSERT INTO users (firebase_uid, email, display_name) " +
               "VALUES ('sub-shared-1', 'two@example.test', 'Two')",
           ),
         '23505',
@@ -198,7 +200,7 @@ describe('identity foundation migration on a real PostgreSQL database', () => {
       const orderId = order.rows[0]!.id;
 
       await client.query(
-        "UPDATE users SET clerk_subject = NULL, email = NULL, display_name = NULL, " +
+        "UPDATE users SET firebase_uid = NULL, email = NULL, display_name = NULL, " +
           "lifecycle_status = 'ANONYMIZED' WHERE id = $1",
         [userId],
       );
@@ -222,7 +224,7 @@ describe('identity foundation migration on a real PostgreSQL database', () => {
   it('lets a user hold only one instance of an application capability', async () => {
     await withClient(async (client) => {
       const user = await client.query<{ id: string }>(
-        "INSERT INTO users (clerk_subject, email, display_name) " +
+        "INSERT INTO users (firebase_uid, email, display_name) " +
           "VALUES ('sub-cap-1', 'cap@example.test', 'Cap') RETURNING id",
       );
       const userId = user.rows[0]!.id;
@@ -254,7 +256,7 @@ describe('identity foundation migration on a real PostgreSQL database', () => {
   it('blocks destructive deletion of a user referenced by a store or an order', async () => {
     await withClient(async (client) => {
       const user = await client.query<{ id: string }>(
-        "INSERT INTO users (clerk_subject, email, display_name) " +
+        "INSERT INTO users (firebase_uid, email, display_name) " +
           "VALUES ('sub-restrict-1', 'restrict@example.test', 'Restrict') RETURNING id",
       );
       const userId = user.rows[0]!.id;
@@ -289,27 +291,84 @@ describe('identity foundation migration on a real PostgreSQL database', () => {
     });
   });
 
-  it('keeps the tombstone subject digest unique without storing raw Clerk identifiers', async () => {
+  it('keeps a firebase_uid disjoint between users and admin_accounts (D-10 trigger)', async () => {
     await withClient(async (client) => {
-      const digest = 'a'.repeat(64);
+      // user -> admin direction, INSERT and UPDATE paths
       await client.query(
-        'INSERT INTO identity_tombstones (subject_digest) VALUES ($1)',
-        [digest],
+        "INSERT INTO users (firebase_uid, email, display_name) VALUES ('uid-shared', 'u@example.test', 'U')",
       );
       await expectPgError(
-        () => client.query('INSERT INTO identity_tombstones (subject_digest) VALUES ($1)', [digest]),
+        () =>
+          client.query(
+            "INSERT INTO admin_accounts (firebase_uid, email) VALUES ('uid-shared', 'a@example.test')",
+          ),
+        'P0001',
+      );
+      // admin -> user direction
+      await client.query(
+        "INSERT INTO admin_accounts (firebase_uid, email) VALUES ('uid-admin', 'admin@example.test')",
+      );
+      await expectPgError(
+        () =>
+          client.query(
+            "INSERT INTO users (firebase_uid, email, display_name) VALUES ('uid-admin', 'x@example.test', 'X')",
+          ),
+        'P0001',
+      );
+      const other = await client.query<{ id: string }>(
+        "INSERT INTO users (firebase_uid, email, display_name) VALUES ('uid-other', 'o@example.test', 'O') RETURNING id",
+      );
+      await expectPgError(
+        () => client.query('UPDATE users SET firebase_uid = $1 WHERE id = $2', ['uid-admin', other.rows[0]!.id]),
+        'P0001',
+      );
+      // Duplicate non-null within one table rejected by unique index; NULLs coexist.
+      await expectPgError(
+        () => client.query("INSERT INTO users (firebase_uid) VALUES ('uid-shared')"),
         '23505',
       );
-
+      await client.query("INSERT INTO users (email) VALUES ('n1@example.test')");
+      await client.query("INSERT INTO users (email) VALUES ('n2@example.test')");
+      const nullCount = await client.query<{ count: string }>(
+        'SELECT count(*)::text AS count FROM users WHERE firebase_uid IS NULL',
+      );
+      expect(nullCount.rows[0]?.count).toBe('2');
+      // admin_accounts table has no clerk/tombstone columns.
       const columns = await client.query<{ column_name: string }>(
         "SELECT column_name FROM information_schema.columns " +
-          "WHERE table_schema = 'public' AND table_name = 'identity_tombstones'",
+          "WHERE table_schema = 'public' AND table_name = 'pending_deletions'",
       );
       const names = columns.rows.map((row) => row.column_name);
-      expect(names).toContain('subject_digest');
-      expect(names.some((name) => name.includes('email'))).toBe(false);
-      expect(names.some((name) => name === 'clerk_subject')).toBe(false);
+      expect(names).toContain('user_id');
+      expect(names.some((name) => name.includes('firebase') || name.includes('email'))).toBe(false);
     });
+  });
+
+  it('commits exactly one of two concurrent opposite-table inserts for the same uid', async () => {
+    const clientA = new PgClientCtor({ connectionString: dbUrl });
+    const clientB = new PgClientCtor({ connectionString: dbUrl });
+    await clientA.connect();
+    await clientB.connect();
+    try {
+      await clientA.query('BEGIN');
+      await clientA.query(
+        "INSERT INTO users (firebase_uid, email, display_name) VALUES ('uid-race', 'r@example.test', 'R')",
+      );
+      await clientB.query('BEGIN');
+      const attemptB = clientB
+        .query("INSERT INTO admin_accounts (firebase_uid, email) VALUES ('uid-race', 'ra@example.test')")
+        .then(() => 'committed' as const, (error: unknown) => error);
+      // Give B time to reach the advisory-lock wait, then commit A.
+      await new Promise((resolveWait) => setTimeout(resolveWait, 300));
+      await clientA.query('COMMIT');
+      const resultB = await attemptB;
+      expect(resultB).toBeInstanceOf(Error);
+      expect((resultB as { code?: string }).code).toBe('P0001');
+      await clientB.query('ROLLBACK').catch(() => undefined);
+    } finally {
+      await clientA.end().catch(() => undefined);
+      await clientB.end().catch(() => undefined);
+    }
   });
 
   it('holds at least 200 curated gallery asset records with metadata and soft deactivation', async () => {

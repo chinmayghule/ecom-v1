@@ -19,11 +19,23 @@ datasource db {
   provider = "postgresql"
 }
 
+// Root lifecycle (D-08): ACTIVE -> DELETION_PENDING -> ANONYMIZED only.
+// CLOSURE_REQUESTED/CLOSURE_ACCEPTED remain as unused deprecated PG enum
+// labels (migration 0002 does not rewrite the PG type); code never uses them.
 enum UserLifecycleStatus {
   ACTIVE
-  CLOSURE_REQUESTED
-  CLOSURE_ACCEPTED
+  DELETION_PENDING
   ANONYMIZED
+}
+
+enum PendingDeletionStatus {
+  PENDING
+  FAILED
+}
+
+enum AdminAccountStatus {
+  ACTIVE
+  DISABLED
 }
 
 enum StoreLifecycleStatus {
@@ -71,7 +83,7 @@ enum LifecycleEventType {
 /// tombstone, so store and order references survive.
 model User {
   id              String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clerkSubject    String?              @unique @map("clerk_subject") @db.VarChar(255)
+  firebaseUid     String?              @unique @map("firebase_uid") @db.VarChar(255)
   email           String?              @map("email") @db.VarChar(320)
   displayName     String?              @map("display_name") @db.VarChar(150)
   lifecycleStatus UserLifecycleStatus  @default(ACTIVE) @map("lifecycle_status")
@@ -82,8 +94,39 @@ model User {
   stores          Store[]
   orders          Order[]
   lifecycleEvents LifecycleEvent[]
+  pendingDeletion PendingDeletion?
 
   @@map("users")
+}
+
+/// Separate administrator authority (ADR-002/D-10/D-11). A firebase_uid here
+/// must never also exist on a User row; migration 0002's trigger enforces it.
+model AdminAccount {
+  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  firebaseUid String             @unique @map("firebase_uid") @db.VarChar(255)
+  email       String?            @map("email") @db.VarChar(320)
+  status      AdminAccountStatus @default(ACTIVE)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("admin_accounts")
+}
+
+/// Durable provider-deletion retry record (D-05/D-09), keyed by local user id
+/// only — never copies firebase_uid/email. The sweep joins user -> uid.
+model PendingDeletion {
+  id            String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String                @unique @map("user_id") @db.Uuid
+  attempts      Int                   @default(0)
+  lastErrorCode String?               @map("last_error_code") @db.VarChar(128)
+  nextAttemptAt DateTime?             @map("next_attempt_at") @db.Timestamptz(6)
+  status        PendingDeletionStatus @default(PENDING)
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("pending_deletions")
 }
 
 /// Customer is the baseline; merchant and admin are additive, independent
@@ -137,22 +180,10 @@ model Order {
   @@map("orders")
 }
 
-/// Keyed permanent tombstone. subjectDigest is an HMAC of the Clerk `sub`
-/// with a server-side secret: no raw subject, email or other PII is stored.
-/// Local-first and authoritative; provider revocation is tracked separately
-/// and never restores access on failure (fail closed).
-model IdentityTombstone {
-  id                            String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  subjectDigest                 String                      @unique @map("subject_digest") @db.VarChar(64)
-  expiresAt                     DateTime?                   @map("expires_at") @db.Timestamptz(6)
-  providerRevocationOutcome     TombstoneRevocationOutcome  @default(PENDING) @map("provider_revocation_outcome")
-  providerRevocationAttempts    Int                         @default(0) @map("provider_revocation_attempts")
-  providerRevocationLastErrorCode String?                   @map("provider_revocation_last_error_code") @db.VarChar(128)
-  providerRevokedAt             DateTime?                   @map("provider_revoked_at") @db.Timestamptz(6)
-  createdAt                     DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  @@map("identity_tombstones")
-}
+// IdentityTombstone model dropped by migration 0002 (D-17): replaced by the
+// temporary PendingDeletion record above. TombstoneRevocationOutcome enum is
+// retained unused in Prisma for interim lifecycle-code compatibility until
+// Plan 05 rewrites deletion; the PG type itself is dropped in 0002 SQL.
 
 /// Append-only audit trail for anonymization, closure and provider outcomes.
 /// `detail` is non-PII and sanitized; no tokens or profile values are stored.
