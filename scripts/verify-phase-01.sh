@@ -107,6 +107,17 @@ done
 DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" \
   pnpm --filter @ecom-v1/api db:deploy
 
+# IN-02 drift check: the schema datamodel must agree exactly with the
+# migrated disposable DB (no orphan enums, no missing PG labels).
+# Prisma 7 reads the live datasource from prisma7.config.ts (DIRECT_URL);
+# --exit-code makes any drift fail the gate (exit 2 on diff).
+log '==> Prisma schema drift check (migrate diff against the migrated DB)'
+DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" \
+  pnpm --filter @ecom-v1/api exec prisma migrate diff \
+    --from-config-datasource \
+    --to-schema prisma/schema.prisma \
+    --exit-code
+
 log '==> [3/8] Releasing the disposable db:deploy database'
 # Release the DB now; the EXIT trap stays armed (cleanup is idempotent) so
 # later steps' resources are still reclaimed on failure/interruption (WR-03).

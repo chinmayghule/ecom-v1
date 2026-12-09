@@ -20,8 +20,10 @@ datasource db {
 }
 
 // Root lifecycle (D-08): ACTIVE -> DELETION_PENDING -> ANONYMIZED only.
-// CLOSURE_REQUESTED/CLOSURE_ACCEPTED remain as unused deprecated PG enum
-// labels (migration 0002 does not rewrite the PG type); code never uses them.
+// Migration 0002 rewrote the PG type retaining the two Clerk-era labels as
+// unused deprecated values, and 0004 drops them: schema and PG type agree
+// exactly (enforced by the `prisma migrate diff` drift check in
+// scripts/verify-phase-01.sh).
 enum UserLifecycleStatus {
   ACTIVE
   DELETION_PENDING
@@ -56,12 +58,6 @@ enum OrderStatus {
 enum Capability {
   CUSTOMER
   MERCHANT
-}
-
-enum TombstoneRevocationOutcome {
-  PENDING
-  REVOKED
-  FAILED
 }
 
 enum LifecycleEventType {
@@ -179,10 +175,9 @@ model Order {
   @@map("orders")
 }
 
-// IdentityTombstone model dropped by migration 0002 (D-17): replaced by the
-// temporary PendingDeletion record above. TombstoneRevocationOutcome enum is
-// retained unused in Prisma for interim lifecycle-code compatibility until
-// Plan 05 rewrites deletion; the PG type itself is dropped in 0002 SQL.
+// IdentityTombstone model and its TombstoneRevocationOutcome PG type were
+// dropped by migration 0002 (D-17), replaced by the temporary
+// PendingDeletion record above; neither remains in this schema.
 
 /// Append-only audit trail for anonymization, closure and provider outcomes.
 /// `detail` is non-PII and sanitized; no tokens or profile values are stored.
