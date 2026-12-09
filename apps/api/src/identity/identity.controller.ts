@@ -1,21 +1,32 @@
-import { Body, Controller, Delete, Get, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Post, Res } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiCreatedResponse,
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import type { AuthenticatedUser } from '../common/auth/auth.types';
+import {
+  FIREBASE_TOKEN_VERIFIER,
+  type AuthenticatedUser,
+  type FirebaseTokenVerifier,
+} from '../common/auth/auth.types';
+import { AllowUnprovisioned } from '../common/auth/allow-unprovisioned.decorator';
 import type { UserLifecycleStatus } from './account-lifecycle.types';
-import { CurrentUser } from '../common/auth/current-user.decorator';
+import {
+  CurrentFirebaseIdentity,
+  CurrentUser,
+  type CurrentFirebaseContext,
+} from '../common/auth/current-user.decorator';
 import { BEARER_SECURITY_SCHEME } from '../openapi';
 import {
   AccountDeletionRequestDto,
   AccountDeletionResultDto,
 } from './dto/account-deletion.dto';
+import { ProvisionDto } from './dto/provision.dto';
 import { UserProfileDto } from './dto/user-profile.dto';
 import { AccountLifecycleService } from './account-lifecycle.service';
 import { IdentityService } from './identity.service';
@@ -36,6 +47,7 @@ export class IdentityController {
   constructor(
     private readonly identityService: IdentityService,
     private readonly accountLifecycleService: AccountLifecycleService,
+    @Inject(FIREBASE_TOKEN_VERIFIER) private readonly verifier: FirebaseTokenVerifier,
   ) {}
 
   @Get('me')
@@ -49,7 +61,40 @@ export class IdentityController {
     return this.identityService.currentProfile(user);
   }
 
+  /**
+   * Explicit provisioning (D-06): the only path that creates a local user.
+   * Reachable by a verified-but-unprovisioned Firebase identity; the service
+   * re-verifies with checkRevoked and confirms the provider user exists.
+   * First provisioning -> 201; repeat -> 200 existing profile.
+   */
+  @Post('me/provision')
+  @AllowUnprovisioned()
+  @ApiBearerAuth(BEARER_SECURITY_SCHEME)
+  @ApiOperation({ summary: 'Provision a local profile for the verified Firebase identity' })
+  @ApiBody({ type: ProvisionDto })
+  @ApiCreatedResponse({
+    type: UserProfileDto,
+    description: 'Local profile created (201 on first provisioning).',
+  })
+  @ApiOkResponse({
+    type: UserProfileDto,
+    description: 'Existing local profile returned (200 on repeat provisioning).',
+  })
+  async provision(
+    @CurrentFirebaseIdentity() context: CurrentFirebaseContext,
+    @Body() body: ProvisionDto,
+    @Res({ passthrough: true }) response: { status(code: number): void },
+  ): Promise<UserProfileDto> {
+    const result = await this.identityService.provision(
+      { token: context.token, displayName: body.displayName },
+      this.verifier,
+    );
+    response.status(result.created ? 201 : 200);
+    return result.profile;
+  }
+
   @Delete('me')
+  @AllowUnprovisioned()
   @ApiBearerAuth(BEARER_SECURITY_SCHEME)
   @ApiOperation({
     summary: 'Request anonymization or staged closure of the current account',

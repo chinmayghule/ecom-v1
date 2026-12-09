@@ -1,9 +1,20 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
-import type {
-  ApplicationCapability,
-  AuthenticatedUser,
-  IdentityResolver,
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import {
+  FirebaseAuthInvalidError,
+  FirebaseAuthUnavailableError,
+  type ApplicationCapability,
+  type AuthenticatedUser,
+  type FirebaseTokenVerifier,
+  type IdentityResolver,
 } from '../common/auth/auth.types';
+import { DISPLAY_NAME_MAX_LENGTH } from './dto/provision.dto';
 import { IdentityRepository, type LocalUserRecord } from './identity.repository';
 import type {
   ResolvedIdentity,
@@ -13,6 +24,24 @@ import type {
 
 /** Fail-closed resolution failure for a non-Firebase (legacy) identity shape. */
 const AUTHENTICATION_FAILED = 'Authentication is required.';
+const AUTH_UNAVAILABLE = 'Authentication is temporarily unavailable.';
+const PROVISIONING_REQUIRED_CODE = 'provisioning_required';
+const EMAIL_NOT_VERIFIED_CODE = 'email_not_verified';
+const INVALID_DISPLAY_NAME = 'displayName is invalid.';
+
+export interface ProvisionIdentityInput {
+  readonly token: string;
+  readonly displayName: string;
+}
+
+export interface ProvisionResult {
+  readonly profile: UserProfile;
+  readonly created: boolean;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
 
 const CAPABILITY_ORDER: readonly ApplicationCapability[] = ['CUSTOMER', 'MERCHANT', 'ADMIN'];
 
@@ -59,6 +88,110 @@ export class IdentityService implements IdentityResolver {
       user: toAuthenticatedUser(existing),
       created: false,
     });
+  }
+
+  /**
+   * Explicit, fail-closed provisioning (D-06/D-18) — the ONLY write path that
+   * creates a local user. Re-verifies the token with checkRevoked, confirms
+   * the Firebase user exists via the seam, requires a verified email, rejects
+   * admin UIDs and pending-deletion identities, then race-safely creates on
+   * the unique firebase_uid (unique-violation -> re-read -> existing profile).
+   */
+  async provision(
+    input: ProvisionIdentityInput,
+    verifier: FirebaseTokenVerifier,
+  ): Promise<ProvisionResult> {
+    const displayName = input.displayName.trim();
+    if (displayName.length === 0 || displayName.length > DISPLAY_NAME_MAX_LENGTH) {
+      throw new BadRequestException(INVALID_DISPLAY_NAME);
+    }
+
+    let identity;
+    try {
+      identity = await verifier.verifyIdToken(input.token, { checkRevoked: true });
+    } catch (error) {
+      if (error instanceof FirebaseAuthUnavailableError) {
+        throw new ServiceUnavailableException(AUTH_UNAVAILABLE);
+      }
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
+    if (
+      identity.email === null ||
+      identity.email.length === 0 ||
+      identity.emailVerified !== true
+    ) {
+      throw new ForbiddenException(EMAIL_NOT_VERIFIED_CODE);
+    }
+
+    let providerUser;
+    try {
+      providerUser = await verifier.getUser(identity.firebaseUid);
+    } catch (error) {
+      if (error instanceof FirebaseAuthUnavailableError) {
+        throw new ServiceUnavailableException(AUTH_UNAVAILABLE);
+      }
+      if (error instanceof FirebaseAuthInvalidError) {
+        throw new UnauthorizedException(AUTHENTICATION_FAILED);
+      }
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
+    if (providerUser.disabled) {
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
+    if (providerUser.emailVerified !== true) {
+      throw new ForbiddenException(EMAIL_NOT_VERIFIED_CODE);
+    }
+    const email = providerUser.email ?? identity.email;
+
+    if ((await this.repository.findAdminByFirebaseUid(identity.firebaseUid)) !== undefined) {
+      throw new ForbiddenException(PROVISIONING_REQUIRED_CODE);
+    }
+
+    const existing = await this.repository.findByFirebaseUid(identity.firebaseUid);
+    if (existing !== undefined) {
+      return Object.freeze<ProvisionResult>({
+        profile: await this.existingActiveProfile(existing),
+        created: false,
+      });
+    }
+
+    let createdRecord: LocalUserRecord;
+    try {
+      createdRecord = await this.repository.createUser({
+        firebaseUid: identity.firebaseUid,
+        email,
+        displayName,
+      });
+    } catch (error: unknown) {
+      if ((await this.repository.findAdminByFirebaseUid(identity.firebaseUid)) !== undefined) {
+        throw new ForbiddenException(PROVISIONING_REQUIRED_CODE);
+      }
+      if (!isUniqueViolation(error)) throw error;
+      const raced = await this.repository.findByFirebaseUid(identity.firebaseUid);
+      if (raced === undefined) {
+        throw new UnauthorizedException(AUTHENTICATION_FAILED);
+      }
+      return Object.freeze<ProvisionResult>({
+        profile: await this.existingActiveProfile(raced),
+        created: false,
+      });
+    }
+    return Object.freeze<ProvisionResult>({
+      profile: this.currentProfile(toAuthenticatedUser(createdRecord)),
+      created: true,
+    });
+  }
+
+  /** Existing-profile return for repeat provisioning; pending/deletion-marked
+   * identities are blocked (401 class), never re-provisioned (D-09). */
+  private async existingActiveProfile(record: LocalUserRecord): Promise<UserProfile> {
+    if (record.lifecycleStatus !== 'ACTIVE') {
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
+    if ((await this.repository.findPendingDeletionByUserId(record.id)) !== undefined) {
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
+    return this.currentProfile(toAuthenticatedUser(record));
   }
 
   /**

@@ -66,6 +66,26 @@ export class IdentityRepository {
     return row ?? undefined;
   }
 
+  /** D-10 app check: an admin UID must never provision as an ordinary user. */
+  async findAdminByFirebaseUid(firebaseUid: string): Promise<{ readonly id: string } | undefined> {
+    const row = await this.prisma.adminAccount.findUnique({
+      where: { firebaseUid },
+      select: { id: true },
+    });
+    return row ?? undefined;
+  }
+
+  /** D-09: pending-deletion rows are keyed by local user id only. */
+  async findPendingDeletionByUserId(
+    userId: string,
+  ): Promise<{ readonly id: string } | undefined> {
+    const row = await this.prisma.pendingDeletion.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    return row ?? undefined;
+  }
+
   /** Atomic create: the CUSTOMER baseline capability is written with the user. */
   async createUser(input: CreateLocalUserInput): Promise<LocalUserRecord> {
     return this.prisma.user.create({
