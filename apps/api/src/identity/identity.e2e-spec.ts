@@ -58,9 +58,11 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
   let app: INestApplication;
 
   let resolverUser: AuthenticatedUser | null = PROFILE_USER;
+  let resolverThrows = false;
 
   beforeEach(async () => {
     resolverUser = PROFILE_USER;
+    resolverThrows = false;
     const verifier = createFakeFirebaseVerifier({
       tokens: {
         'valid.token': { kind: 'valid', identity: VERIFIED },
@@ -83,7 +85,10 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
       },
     });
     const resolver = {
-      resolveVerifiedIdentity: vi.fn(async () => ({ user: resolverUser, created: false })),
+      resolveVerifiedIdentity: vi.fn(async () => {
+        if (resolverThrows) throw new Error('identity store unavailable');
+        return { user: resolverUser, created: false };
+      }),
     };
     const moduleRef: TestingModule = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
@@ -103,6 +108,16 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
 
   afterEach(async () => {
     await app.close();
+  });
+
+  it('IN-05: a resolver outage is 503 SERVICE_UNAVAILABLE, not 401', async () => {
+    resolverThrows = true;
+    const response = await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer valid.token')
+      .expect(503);
+
+    expect(response.body).toMatchObject({ statusCode: 503, code: 'SERVICE_UNAVAILABLE' });
   });
 
   it('returns the stable local id, email, display name and capabilities from GET /users/me', async () => {

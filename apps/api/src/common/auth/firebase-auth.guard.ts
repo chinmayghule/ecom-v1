@@ -109,7 +109,11 @@ export class FirebaseAuthGuard implements CanActivate {
     try {
       user = (await this.resolver.resolveVerifiedIdentity({ identity })).user;
     } catch {
-      throw new UnauthorizedException(RESOLUTION_FAILED);
+      // IN-05 (LOW-05): a resolver outage (e.g. DB down) is an infrastructure
+      // failure, not a bad token — fail closed as 503 so it stays
+      // distinguishable from 401. Absent identities do not throw here; they
+      // resolve to user:null and take the 403 provisioning_required path.
+      throw new ServiceUnavailableException(RESOLUTION_FAILED);
     }
 
     if (

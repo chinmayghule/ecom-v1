@@ -51,8 +51,9 @@ interface DeletionResponse {
  * messages (T-1.2-15). 401 = invalid/expired/revoked where required;
  * 403 provisioning_required = verified but unprovisioned;
  * 403 email_not_verified = unverified email (checked first);
- * 503 SERVICE_UNAVAILABLE = a required privileged provider check failed
- * closed (provisioning/deletion only — ordinary reads never depend on it).
+ * 503 SERVICE_UNAVAILABLE = a required dependency failed closed (a
+ * privileged provider check on provisioning/deletion, or local identity
+ * resolution on any authenticated route — IN-05).
  */
 const UNAUTHENTICATED_EXAMPLE = {
   statusCode: 401,
@@ -103,7 +104,8 @@ function IdentityAuthErrors(includeUnavailable: boolean) {
     decorators.push(
       ApiResponse({
         status: 503,
-        description: 'A required privileged Firebase check is unavailable; the request fails closed.',
+        description:
+          'A required dependency (privileged Firebase check or local identity resolution) is unavailable; the request fails closed.',
         content: { 'application/json': { example: SERVICE_UNAVAILABLE_EXAMPLE } },
       }),
     );
@@ -132,7 +134,7 @@ export class IdentityController {
     type: UserProfileDto,
     description: 'The server-derived profile of the authenticated local user.',
   })
-  @IdentityAuthErrors(false)
+  @IdentityAuthErrors(true)
   currentProfile(@CurrentUser() user: AuthenticatedUser): UserProfileDto {
     return this.identityService.currentProfile(user);
   }
