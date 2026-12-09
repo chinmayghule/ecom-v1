@@ -121,6 +121,7 @@ describe('account deletion lifecycle — local-first (real PostgreSQL)', () => {
       for (const migration of [
         '0001_identity_foundation',
         '0002_firebase_identity',
+        '0003_remove_ordinary_admin_capability',
       ]) {
         const migrationPath = resolve(
           __dirname,

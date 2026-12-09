@@ -6,7 +6,7 @@
  * database state, never from token claims or client input.
  */
 
-export type ApplicationCapability = 'CUSTOMER' | 'MERCHANT' | 'ADMIN';
+export type ApplicationCapability = 'CUSTOMER' | 'MERCHANT';
 
 /** Verified Firebase identity claims (RESEARCH Patterns 1/2). */
 export interface VerifiedFirebaseIdentity {

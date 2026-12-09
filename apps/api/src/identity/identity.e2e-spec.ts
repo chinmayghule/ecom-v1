@@ -37,7 +37,7 @@ const PROFILE_USER: AuthenticatedUser = Object.freeze({
   firebaseUid: 'uid_SHOULD_NOT_BE_RETURNED',
   email: 'me@example.test',
   displayName: 'Me',
-  capabilities: Object.freeze(['CUSTOMER', 'ADMIN'] as const),
+  capabilities: Object.freeze(['CUSTOMER', 'MERCHANT'] as const),
 });
 
 const VERIFIED: VerifiedFirebaseIdentity = Object.freeze({
@@ -115,7 +115,7 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
       id: PROFILE_USER.id,
       email: 'me@example.test',
       displayName: 'Me',
-      capabilities: ['CUSTOMER', 'ADMIN'],
+      capabilities: ['CUSTOMER', 'MERCHANT'],
     });
   });
 
@@ -324,6 +324,11 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
       '../../prisma/migrations/0002_firebase_identity/migration.sql',
     );
     run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration2Path, databaseUrl]);
+    const migration3Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0003_remove_ordinary_admin_capability/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration3Path, databaseUrl]);
     }
 
     // beforeAll runs before the shared setup file's per-test env defaults.
@@ -369,7 +374,7 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
         firebaseUid: 'sub-admin',
         email: 'admin@example.test',
         displayName: 'Admin',
-        capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'ADMIN' }] },
+        capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'MERCHANT' }] },
       },
       select: { id: true },
     });
@@ -599,24 +604,24 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
       .expect(400);
   });
 
-  it('denies a customer an admin-only action with 403', async () => {
+  it('denies a customer a merchant-only action with 403', async () => {
     await request(app!.getHttpServer())
-      .post('/private/admin/action')
+      .post('/private/merchant/action')
       .set('Authorization', 'Bearer owner-token')
       .expect(403);
   });
 
-  it('allows an admin the same admin-only action', async () => {
+  it('allows a merchant the same merchant-only action', async () => {
     const response = await request(app!.getHttpServer())
-      .post('/private/admin/action')
+      .post('/private/merchant/action')
       .set('Authorization', 'Bearer admin-token')
       .expect(201);
     expect(response.body).toEqual({ ok: true, actorId: adminId });
   });
 
-  it('does not grant admin from client-supplied role or owner fields', async () => {
+  it('does not grant merchant from client-supplied role or owner fields', async () => {
     await request(app!.getHttpServer())
-      .post('/private/admin/action')
+      .post('/private/merchant/action')
       .set('Authorization', 'Bearer owner-token')
       .send({ capability: 'ADMIN', capabilities: ['ADMIN'], role: 'ADMIN', userId: adminId })
       .expect(403);

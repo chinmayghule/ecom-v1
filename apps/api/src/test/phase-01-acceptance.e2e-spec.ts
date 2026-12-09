@@ -162,6 +162,11 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
       '../../prisma/migrations/0002_firebase_identity/migration.sql',
     );
     run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration2Path, databaseUrl]);
+    const migration3Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0003_remove_ordinary_admin_capability/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration3Path, databaseUrl]);
     }
 
     // beforeAll runs before the shared setup file's per-test env defaults.
@@ -303,7 +308,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
         firebaseUid: subjectFor('owner-token'),
         email: 'owner@example.test',
         displayName: 'Owner',
-        capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'ADMIN' }] },
+        capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'MERCHANT' }] },
       },
       select: { id: true },
     });
@@ -462,18 +467,18 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     expect(rejection.body).toMatchObject({ code: 'VALIDATION_FAILED' });
   });
 
-  it('enforces the customer/admin role matrix and rejects client-supplied role fields', async () => {
+  it('enforces the customer/merchant role matrix and rejects client-supplied role fields', async () => {
     await request(app.getHttpServer())
-      .post('/private/admin/action')
+      .post('/private/merchant/action')
       .set('Authorization', 'Bearer customer-token')
       .expect(403);
     await request(app.getHttpServer())
-      .post('/private/admin/action')
+      .post('/private/merchant/action')
       .set('Authorization', 'Bearer customer-token')
       .send({ capability: 'ADMIN', role: 'ADMIN', userId: ownerId })
       .expect(403);
     const allowed = await request(app.getHttpServer())
-      .post('/private/admin/action')
+      .post('/private/merchant/action')
       .set('Authorization', 'Bearer owner-token')
       .expect(201);
     expect(allowed.body).toEqual({ ok: true, actorId: ownerId });
@@ -534,13 +539,13 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     );
 
     // Provision -> profile -> capability-gated route end to end (fake seam);
-    // the customer is still denied the admin fixture route.
+    // the customer is still denied the merchant fixture route.
     await request(app.getHttpServer())
       .get('/users/me')
       .set('Authorization', 'Bearer brandnew-token')
       .expect(200);
     await request(app.getHttpServer())
-      .post('/private/admin/action')
+      .post('/private/merchant/action')
       .set('Authorization', 'Bearer brandnew-token')
       .expect(403);
   });

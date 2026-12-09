@@ -145,7 +145,11 @@ beforeAll(async () => {
   }
   disposable = provisionLocalCluster(await pickFreePort());
   dbUrl = disposable.url;
-  for (const migrationName of ['0001_identity_foundation', '0002_firebase_identity']) {
+  for (const migrationName of [
+    '0001_identity_foundation',
+    '0002_firebase_identity',
+    '0003_remove_ordinary_admin_capability',
+  ]) {
     const migrationPath = resolve(
       __dirname,
       `../../../prisma/migrations/${migrationName}/migration.sql`,
@@ -240,16 +244,28 @@ describe('identity foundation migration on a real PostgreSQL database', () => {
           ]),
         '23505',
       );
+      // HIGH-02: migration 0003 removed ADMIN from the Capability enum, so an
+      // ordinary ADMIN capability row can no longer be inserted at all.
+      await expectPgError(
+        () =>
+          client.query('INSERT INTO user_capabilities (user_id, capability) VALUES ($1, $2)', [
+            userId,
+            'ADMIN',
+          ]),
+        '22P02',
+      );
       await client.query('INSERT INTO user_capabilities (user_id, capability) VALUES ($1, $2)', [
         userId,
-        'ADMIN',
+        'CUSTOMER',
       ]);
       const capabilities = await client.query<{ capability: string }>(
         'SELECT capability FROM user_capabilities WHERE user_id = $1 ORDER BY capability',
         [userId],
       );
-      // PostgreSQL orders enum values by declaration order, not alphabetically.
-      expect(capabilities.rows.map((row) => row.capability).sort()).toEqual(['ADMIN', 'MERCHANT']);
+      expect(capabilities.rows.map((row) => row.capability).sort()).toEqual([
+        'CUSTOMER',
+        'MERCHANT',
+      ]);
     });
   });
 

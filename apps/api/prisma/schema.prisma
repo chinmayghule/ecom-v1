@@ -56,7 +56,6 @@ enum OrderStatus {
 enum Capability {
   CUSTOMER
   MERCHANT
-  ADMIN
 }
 
 enum TombstoneRevocationOutcome {

@@ -158,6 +158,7 @@ describe('AdminAuthGuard — principal separation (fixture route, real PostgreSQ
       for (const migration of [
         '0001_identity_foundation/migration.sql',
         '0002_firebase_identity/migration.sql',
+        '0003_remove_ordinary_admin_capability/migration.sql',
       ]) {
         const migrationPath = resolve(__dirname, '../../prisma/migrations', migration);
         if (!existsSync(migrationPath)) throw new Error(`Migration missing: ${migrationPath}`);

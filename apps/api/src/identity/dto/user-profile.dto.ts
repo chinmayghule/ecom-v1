@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import type { ApplicationCapability } from '../../common/auth/auth.types';
 import type { UserProfile } from '../identity.types';
 
-const APPLICATION_CAPABILITIES = ['CUSTOMER', 'MERCHANT', 'ADMIN'] as const;
+const APPLICATION_CAPABILITIES = ['CUSTOMER', 'MERCHANT'] as const;
 
 /**
  * Wire type for GET /users/me.

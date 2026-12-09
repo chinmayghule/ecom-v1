@@ -85,7 +85,7 @@ beforeAll(async () => {
     '-c', 'CREATE DATABASE ecom_prisma_test;',
   ]);
   databaseUrl = `postgresql://postgres@127.0.0.1:${port}/ecom_prisma_test`;
-  for (const migrationName of ['0001_identity_foundation', '0002_firebase_identity']) {
+  for (const migrationName of ['0001_identity_foundation', '0002_firebase_identity', '0003_remove_ordinary_admin_capability']) {
     run('psql', [
       '--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1',
       '-f', resolve(__dirname, `../../../prisma/migrations/${migrationName}/migration.sql`),

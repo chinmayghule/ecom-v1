@@ -43,11 +43,17 @@ function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
 
-const CAPABILITY_ORDER: readonly ApplicationCapability[] = ['CUSTOMER', 'MERCHANT', 'ADMIN'];
+const CAPABILITY_ORDER: readonly ApplicationCapability[] = ['CUSTOMER', 'MERCHANT'];
 
 function toAuthenticatedUser(record: LocalUserRecord): AuthenticatedUser {
+  // Defensive: a legacy ADMIN row (pre-migration-0003 data) must never surface
+  // as an ordinary capability even before the enum is recreated (HIGH-02).
   const capabilities = record.capabilities
-    .map((row) => row.capability)
+    .map((row) => row.capability as string)
+    .filter(
+      (capability): capability is ApplicationCapability =>
+        capability === 'CUSTOMER' || capability === 'MERCHANT',
+    )
     .sort((a, b) => CAPABILITY_ORDER.indexOf(a) - CAPABILITY_ORDER.indexOf(b));
   return Object.freeze<AuthenticatedUser>({
     id: record.id,
@@ -210,7 +216,9 @@ export class IdentityService implements IdentityResolver {
    * authority is a separate AdminAccount row, never an ordinary capability.
    */
   async grantCapability(userId: string, capability: ApplicationCapability): Promise<void> {
-    if (capability === 'ADMIN') {
+    // Type level excludes 'ADMIN' (ApplicationCapability); this runtime check
+    // refuses a cast-through value so no caller can re-open the retired path.
+    if ((capability as string) === 'ADMIN') {
       throw new ForbiddenException('ADMIN capability cannot be granted to an ordinary user.');
     }
     await this.repository.grantCapability(userId, capability);

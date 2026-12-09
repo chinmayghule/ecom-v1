@@ -78,8 +78,8 @@ export class AccountLifecycleRepository {
 
   /**
    * Finalize after confirmed provider deletion (or user-not-found): the user
-   * becomes ANONYMIZED, firebase_uid is cleared, the pending row is removed,
-   * and any legacy ADMIN capability row is dropped — all in one transaction.
+   * becomes ANONYMIZED, firebase_uid is cleared, and the pending row is
+   * removed — all in one transaction.
    */
   async finalizeDeletion(userId: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
@@ -92,7 +92,6 @@ export class AccountLifecycleRepository {
           firebaseUid: null,
         },
       });
-      await tx.userCapability.deleteMany({ where: { userId, capability: 'ADMIN' } });
       await tx.pendingDeletion.deleteMany({ where: { userId } });
       await tx.lifecycleEvent.create({
         data: { userId, eventType: 'PROFILE_ANONYMIZED', outcome: 'ANONYMIZED' },

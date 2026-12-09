@@ -111,6 +111,11 @@ beforeAll(async () => {
       '../../prisma/migrations/0002_firebase_identity/migration.sql',
     );
     run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration2Path, databaseUrl]);
+    const migration3Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0003_remove_ordinary_admin_capability/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration3Path, databaseUrl]);
   }
 
   // beforeAll runs before the shared setup file's per-test defaults, so set
