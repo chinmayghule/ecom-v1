@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VerifiedFirebaseIdentity } from '../common/auth/auth.types';
 import { validateEnv } from '../common/config/env.validation';
 import { PrismaService } from '../common/database/prisma.service';
@@ -295,5 +295,68 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
   it('the rejected allowlist policy file is deleted', () => {
     const policyPath = resolve(__dirname, 'admin-bootstrap.policy.ts');
     expect(existsSync(policyPath)).toBe(false);
+  });
+});
+
+/**
+ * WR-04 unit-level race mappings. A deterministic real-DB
+ * provision-vs-bootstrap interleave cannot be forced without hooks inside
+ * the transaction, so the mapping is proven here with stubs: trigger-style
+ * failure from the locked create + an ordinary User now present must deny
+ * cleanly (null), never propagate a 500; unrelated failures still throw.
+ */
+describe('WR-04 bootstrap race mapping (unit stubs)', () => {
+  function stubService(hasOrdinarySequence: boolean[], createImpl: () => Promise<never>) {
+    const repository = {
+      countAdminAccounts: vi.fn(async () => 0),
+      hasOrdinaryUser: vi.fn(async () => hasOrdinarySequence.shift() ?? false),
+      createBootstrapAdminWithAudit: vi.fn(createImpl),
+      findByFirebaseUid: vi.fn(async () => undefined),
+    };
+    const service = new AdminAccountService(
+      repository as never,
+      { bootstrapAdminEmail: BOOTSTRAP_EMAIL } as never,
+    );
+    return { repository, service };
+  }
+
+  it('trigger failure + ordinary user created concurrently -> clean null deny', async () => {
+    const { service } = stubService([false, true], async () => {
+      throw new Error('disjointness trigger raised');
+    });
+    await expect(service.resolveBootstrapAdmin(identity())).resolves.toBeNull();
+  });
+
+  it('create failure with no ordinary user and no winner propagates unchanged', async () => {
+    const boom = new Error('boom');
+    const { service } = stubService([false, false], async () => {
+      throw boom;
+    });
+    await expect(service.resolveBootstrapAdmin(identity())).rejects.toBe(boom);
+  });
+
+  it('repository rechecks ordinary-user side inside the locked tx and aborts the create', async () => {
+    const tx = {
+      $executeRaw: vi.fn(async () => 1),
+      adminAccount: {
+        count: vi.fn(async () => 0),
+        create: vi.fn(async () => {
+          throw new Error('create must not be reached');
+        }),
+      },
+      user: { findUnique: vi.fn(async () => ({ id: 'ordinary-1' })) },
+      lifecycleEvent: { create: vi.fn(async () => ({})) },
+    };
+    const prisma = {
+      $transaction: vi.fn(async (cb: (t: typeof tx) => Promise<unknown>) => cb(tx)),
+    };
+    const repository = new AdminAccountRepository(prisma as never);
+    const result = await repository.createBootstrapAdminWithAudit({
+      firebaseUid: 'uid-root',
+      email: BOOTSTRAP_EMAIL,
+    });
+    expect(result).toBeNull();
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.adminAccount.create).not.toHaveBeenCalled();
   });
 });

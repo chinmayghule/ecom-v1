@@ -96,7 +96,20 @@ export class AccountLifecycleService {
       throw new ForbiddenException(ADMIN_DELETION_FORBIDDEN);
     }
 
-    const { userId } = await this.repository.beginDeletion(firebaseUid);
+    // WR-04: mirror provisioning — a bootstrap creating the AdminAccount
+    // between the check above and beginDeletion makes the placeholder
+    // insert hit the disjointness trigger (not the P2002 the repository
+    // retries). Catch ANY beginDeletion failure, re-read the admin side,
+    // and map a hit to the same deliberate 403 instead of a 500.
+    let userId: string;
+    try {
+      ({ userId } = await this.repository.beginDeletion(firebaseUid));
+    } catch (error: unknown) {
+      if ((await this.repository.findAdminByFirebaseUid(firebaseUid)) !== undefined) {
+        throw new ForbiddenException(ADMIN_DELETION_FORBIDDEN);
+      }
+      throw error;
+    }
 
     const deleter = this.deleter ?? new FirebaseAccountDeletionService(verifier);
     const outcome = await deleter.deleteProviderUser(firebaseUid);

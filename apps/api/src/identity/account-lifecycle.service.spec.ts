@@ -188,6 +188,33 @@ describe('AccountLifecycleService — local-first deletion (D-13)', () => {
     expect(repo.recordDeletionFailure).not.toHaveBeenCalled();
   });
 
+  it('bootstrap-vs-delete race: beginDeletion trigger failure + admin now present -> deliberate 403 (WR-04)', async () => {
+    // Pre-check (1st findAdmin call) sees no admin; a concurrent bootstrap
+    // creates the row before beginDeletion's placeholder insert hits the
+    // disjointness trigger. The catch must re-read and map to the same 403.
+    repo.findAdminByFirebaseUid
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValue({ id: 'admin-race' });
+    repo.beginDeletion.mockRejectedValue(new Error('disjointness trigger raised'));
+    const deleter = deleterStub();
+    const service = serviceWith(repo, deleter);
+
+    await expect(service.deleteAccount({ token: 'token-1' }, verifierStub())).rejects.toThrow(
+      new ForbiddenException('Administrator accounts cannot be deleted through this endpoint.'),
+    );
+    expect(repo.findAdminByFirebaseUid).toHaveBeenCalledTimes(2);
+    expect(deleter.deleteProviderUser).not.toHaveBeenCalled();
+    expect(repo.finalizeDeletion).not.toHaveBeenCalled();
+  });
+
+  it('beginDeletion failure with no admin present propagates unchanged (WR-04 negative)', async () => {
+    const boom = new Error('boom');
+    repo.beginDeletion.mockRejectedValue(boom);
+    const service = serviceWith(repo);
+
+    await expect(service.deleteAccount({ token: 'token-1' }, verifierStub())).rejects.toBe(boom);
+  });
+
   it('orphan identity: beginDeletion creates the placeholder path with the same sync semantics', async () => {
     repo = repositoryStub('placeholder-user-id');
     const service = serviceWith(repo, deleterStub('DELETED'));

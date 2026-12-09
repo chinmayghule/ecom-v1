@@ -121,6 +121,17 @@ export class AdminAccountRepository {
     return this.prisma.$transaction(async (tx) => {
       await this.acquireAdminMutationLock(tx);
       if ((await tx.adminAccount.count()) > 0) return null;
+      // WR-04: recheck the ordinary-user side INSIDE the locked transaction.
+      // The service pre-check sits outside the lock, so a concurrent
+      // provisioning could create the User row in between and make the
+      // admin insert hit the disjointness trigger (unhandled 500). Inside
+      // the lock this recheck shrinks the window; the service-level catch
+      // (mirroring provisioning) closes the residual race.
+      const ordinaryUser = await tx.user.findUnique({
+        where: { firebaseUid: input.firebaseUid },
+        select: { id: true },
+      });
+      if (ordinaryUser !== null) return null;
       const created = await tx.adminAccount.create({
         data: { firebaseUid: input.firebaseUid, email: input.email },
         select: ADMIN_SELECT,

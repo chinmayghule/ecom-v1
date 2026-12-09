@@ -98,6 +98,12 @@ export class AdminAccountService {
         email: normalizeEmail(identity.email),
       });
     } catch (error: unknown) {
+      // WR-04: mirror provisioning (identity.service): a concurrent
+      // provisioning may have created the ordinary User row after our
+      // pre-check, making the admin insert hit the disjointness trigger
+      // (a RAISE EXCEPTION, not P2002). Re-check and deny cleanly (null)
+      // instead of propagating a 500.
+      if (await this.repository.hasOrdinaryUser(identity.firebaseUid)) return null;
       const winner = await this.repository.findByFirebaseUid(identity.firebaseUid);
       if (winner !== undefined) return winner.status === 'ACTIVE' ? winner : null;
       if (isUniqueViolation(error)) return null;
