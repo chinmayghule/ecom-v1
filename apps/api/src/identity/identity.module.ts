@@ -4,6 +4,8 @@ import { PrismaModule } from '../common/database/prisma.module';
 import { AccountLifecycleRepository } from './account-lifecycle.repository';
 import { AccountLifecycleService } from './account-lifecycle.service';
 import { PROVIDER_REVOCATION } from './account-lifecycle.types';
+import { AdminAccountRepository } from './admin-account.repository';
+import { AdminAccountService } from './admin-account.service';
 import { ClerkAccountRevocationService } from './clerk-account-revocation.service';
 import { IdentityRepository } from './identity.repository';
 import { IdentityService } from './identity.service';
@@ -19,6 +21,8 @@ import { IdentityService } from './identity.service';
   providers: [
     IdentityRepository,
     IdentityService,
+    AdminAccountRepository,
+    AdminAccountService,
     { provide: IDENTITY_RESOLVER, useExisting: IdentityService },
     AccountLifecycleRepository,
     AccountLifecycleService,
@@ -27,6 +31,6 @@ import { IdentityService } from './identity.service';
     // revoker is attempted only after the local commit (owner resolution).
     { provide: PROVIDER_REVOCATION, useExisting: ClerkAccountRevocationService },
   ],
-  exports: [IdentityService, IDENTITY_RESOLVER, AccountLifecycleService],
+  exports: [IdentityService, IDENTITY_RESOLVER, AccountLifecycleService, AdminAccountService],
 })
 export class IdentityModule {}

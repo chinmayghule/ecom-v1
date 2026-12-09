@@ -209,8 +209,15 @@ export class IdentityService implements IdentityResolver {
     });
   }
 
-  /** Explicit local admin/capability operations for later administrative use. */
+  /**
+   * Explicit local capability operations for later administrative use.
+   * Ordinary capability granting can NEVER grant ADMIN (AUTH-05/D-11): admin
+   * authority is a separate AdminAccount row, never an ordinary capability.
+   */
   async grantCapability(userId: string, capability: ApplicationCapability): Promise<void> {
+    if (capability === 'ADMIN') {
+      throw new ForbiddenException('ADMIN capability cannot be granted to an ordinary user.');
+    }
     await this.repository.grantCapability(userId, capability);
   }
 

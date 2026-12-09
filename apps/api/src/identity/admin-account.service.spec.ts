@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -247,6 +247,5 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
   it('the rejected allowlist policy file is deleted', () => {
     const policyPath = resolve(__dirname, 'admin-bootstrap.policy.ts');
     expect(existsSync(policyPath)).toBe(false);
-    void readFileSync;
   });
 });
