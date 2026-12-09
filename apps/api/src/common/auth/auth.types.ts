@@ -105,7 +105,8 @@ export const CLERK_TOKEN_VERIFIER = FIREBASE_TOKEN_VERIFIER;
 export const IDENTITY_RESOLVER = Symbol('IdentityResolver');
 
 export interface IdentityResolutionResult {
-  readonly user: AuthenticatedUser;
+  /** Null = verified-but-unprovisioned (read-only resolution, D-06). */
+  readonly user: AuthenticatedUser | null;
   readonly created: boolean;
 }
 

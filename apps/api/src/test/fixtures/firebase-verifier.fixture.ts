@@ -14,7 +14,11 @@ import {
 export type FakeTokenOutcome =
   | { readonly kind: 'valid'; readonly identity: VerifiedFirebaseIdentity }
   | { readonly kind: 'invalid' }
-  | { readonly kind: 'unavailable' };
+  | { readonly kind: 'unavailable' }
+  /** Ordinary verify passes; a checkRevoked re-verification is unavailable (503). */
+  | { readonly kind: 'unavailable-when-checked'; readonly identity: VerifiedFirebaseIdentity }
+  /** Ordinary verify passes; a checkRevoked re-verification is revoked (401). */
+  | { readonly kind: 'invalid-when-checked'; readonly identity: VerifiedFirebaseIdentity };
 
 export interface FakeFirebaseVerifierOptions {
   readonly tokens: Readonly<Record<string, FakeTokenOutcome>>;
@@ -32,25 +36,44 @@ export function validIdentity(
   });
 }
 
+export interface FakeVerifyCall {
+  readonly token: string;
+  readonly checkRevoked: boolean;
+}
+
 export function createFakeFirebaseVerifier(
   options: FakeFirebaseVerifierOptions,
-): FirebaseTokenVerifier & { readonly deletedUids: string[]; readonly revokedUids: string[] } {
+): FirebaseTokenVerifier & {
+  readonly deletedUids: string[];
+  readonly revokedUids: string[];
+  readonly verifyCalls: FakeVerifyCall[];
+} {
   const deletedUids: string[] = [];
   const revokedUids: string[] = [];
+  const verifyCalls: FakeVerifyCall[] = [];
   const users = new Map(Object.entries(options.users ?? {}));
   return {
     deletedUids,
     revokedUids,
+    verifyCalls,
     async verifyIdToken(
       token: string,
-      _opts?: { readonly checkRevoked?: boolean },
+      opts?: { readonly checkRevoked?: boolean },
     ): Promise<VerifiedFirebaseIdentity> {
+      const checkRevoked = opts?.checkRevoked === true;
+      verifyCalls.push({ token, checkRevoked });
       const outcome = options.tokens[token];
       if (outcome === undefined || outcome.kind === 'invalid') {
         throw new FirebaseAuthInvalidError('auth/invalid-id-token');
       }
       if (outcome.kind === 'unavailable') {
         throw new FirebaseAuthUnavailableError('auth/internal-error');
+      }
+      if (checkRevoked && outcome.kind === 'unavailable-when-checked') {
+        throw new FirebaseAuthUnavailableError('auth/internal-error');
+      }
+      if (checkRevoked && outcome.kind === 'invalid-when-checked') {
+        throw new FirebaseAuthInvalidError('auth/id-token-revoked');
       }
       return outcome.identity;
     },

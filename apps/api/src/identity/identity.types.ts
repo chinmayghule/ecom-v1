@@ -8,14 +8,16 @@ import type {
 /**
  * Interim union (Plan 01.2-02): the Firebase guard passes
  * VerifiedFirebaseIdentity; not-yet-rewritten Clerk-era specs still pass
- * VerifiedClerkIdentity. Plan 03 collapses this to Firebase only.
+ * VerifiedClerkIdentity. IdentityService.resolveVerifiedIdentity rejects the
+ * legacy member closed (Firebase-only); Plan 06 removes the Clerk files.
  */
 export interface ResolveVerifiedIdentityInput {
   readonly identity: VerifiedFirebaseIdentity | VerifiedClerkIdentity;
 }
 
+/** Read-only resolution: `user: null` means verified-but-unprovisioned. */
 export interface ResolvedIdentity {
-  readonly user: AuthenticatedUser;
+  readonly user: AuthenticatedUser | null;
   readonly created: boolean;
 }
 

@@ -66,11 +66,14 @@ export class ClerkAuthGuard implements CanActivate {
     // The verifier's sanitized 401/403 outcomes are intentional and preserved.
     const identity = await this.verifier.verify(token);
 
-    let user: AuthenticatedUser;
+    let user: AuthenticatedUser | null;
     try {
       user = (await this.resolver.resolveVerifiedIdentity({ identity })).user;
     } catch {
       throw new UnauthorizedException(RESOLUTION_FAILED);
+    }
+    if (user === null) {
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
     }
     request.user = user;
     return true;

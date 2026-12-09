@@ -31,7 +31,6 @@ export interface CreateLocalUserInput {
   readonly firebaseUid: string;
   readonly email: string;
   readonly displayName: string;
-  readonly grantAdmin: boolean;
 }
 
 const USER_SELECT = {
@@ -67,7 +66,7 @@ export class IdentityRepository {
     return row ?? undefined;
   }
 
-  /** Atomic create: the baseline and optional admin capability are written together. */
+  /** Atomic create: the CUSTOMER baseline capability is written with the user. */
   async createUser(input: CreateLocalUserInput): Promise<LocalUserRecord> {
     return this.prisma.user.create({
       data: {
@@ -75,24 +74,10 @@ export class IdentityRepository {
         email: input.email,
         displayName: input.displayName,
         capabilities: {
-          create: [
-            { capability: 'CUSTOMER' as const },
-            ...(input.grantAdmin ? [{ capability: 'ADMIN' as const }] : []),
-          ],
+          create: [{ capability: 'CUSTOMER' as const }],
         },
       },
       include: { capabilities: { select: { capability: true } } },
-    });
-  }
-
-  /** Conditional write: only issue an UPDATE when the verified copy actually changed. */
-  async refreshProfile(userId: string, email: string, displayName: string): Promise<void> {
-    await this.prisma.user.updateMany({
-      where: {
-        id: userId,
-        OR: [{ email: { not: email } }, { displayName: { not: displayName } }],
-      },
-      data: { email, displayName },
     });
   }
 

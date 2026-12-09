@@ -74,7 +74,7 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
       users: {
         [VERIFIED.firebaseUid]: {
           uid: VERIFIED.firebaseUid,
-          email: VERIFIED.email ?? undefined,
+          email: VERIFIED.email ?? 'me@example.test',
           emailVerified: true,
           disabled: false,
         },

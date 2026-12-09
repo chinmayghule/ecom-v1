@@ -1,6 +1,7 @@
 import {
   CanActivate,
   type ExecutionContext,
+  ForbiddenException,
   Inject,
   Injectable,
   ServiceUnavailableException,
@@ -15,20 +16,27 @@ import {
   type AuthenticatedUser,
   type FirebaseTokenVerifier,
   type IdentityResolver,
-  type VerifiedClerkIdentity,
   type VerifiedFirebaseIdentity,
 } from './auth.types';
+import { ALLOW_UNPROVISIONED_KEY } from './allow-unprovisioned.decorator';
 import { IS_PUBLIC_KEY } from './is-public.decorator';
 
 interface AuthRequest {
   readonly headers: Readonly<Record<string, unknown>>;
   firebaseIdentity?: VerifiedFirebaseIdentity;
+  /** Internal only: the raw bearer token, re-verified with checkRevoked by
+   * privileged handlers (provisioning/deletion, D-18). Never serialized. */
+  firebaseToken?: string;
   user?: AuthenticatedUser;
 }
 
 const AUTHENTICATION_FAILED = 'Authentication is required.';
 const AUTH_UNAVAILABLE = 'Authentication is temporarily unavailable.';
 const RESOLUTION_FAILED = 'The request identity could not be resolved.';
+
+/** Stable 403 machine codes (D-07) — the only detail in these error bodies. */
+export const PROVISIONING_REQUIRED_CODE = 'provisioning_required';
+export const EMAIL_NOT_VERIFIED_CODE = 'email_not_verified';
 
 /** Accept only an unambiguous single `Authorization: Bearer <token>` header. */
 function extractBearerToken(header: unknown): string {
@@ -43,42 +51,24 @@ function extractBearerToken(header: unknown): string {
   return token;
 }
 
-/**
- * Interim legacy-fake adaptation: not-yet-rewritten e2e fakes expose the old
- * verify(token) shape. Plan 03 rewrites guard + specs to the Firebase-only
- * path; this fallback exists only so the tree stays green in Plan 02.
- */
-type LegacyVerifier = FirebaseTokenVerifier & {
-  readonly verify?: (token: string) => Promise<VerifiedClerkIdentity>;
-};
-
-async function verifyToken(
-  verifier: FirebaseTokenVerifier,
-  token: string,
-): Promise<VerifiedFirebaseIdentity> {
-  if (typeof verifier.verifyIdToken === 'function') {
-    return verifier.verifyIdToken(token);
-  }
-  const legacy = (verifier as LegacyVerifier).verify;
-  if (typeof legacy === 'function') {
-    const legacyIdentity = await legacy.call(verifier, token);
-    return Object.freeze<VerifiedFirebaseIdentity>({
-      firebaseUid: legacyIdentity.clerkUserId,
-      email: legacyIdentity.email,
-      emailVerified: legacyIdentity.emailVerified,
-    });
-  }
-  throw new FirebaseAuthInvalidError('auth/argument-error');
+function hasPresentUnverifiedEmail(identity: VerifiedFirebaseIdentity): boolean {
+  return identity.email !== null && identity.email.length > 0 && identity.emailVerified !== true;
 }
 
 /**
- * Global, deny-by-default authentication guard (Firebase).
+ * Global, deny-by-default authentication guard (Firebase), READ-ONLY (D-06).
  *
- * Verifies the bearer token through FIREBASE_TOKEN_VERIFIER, always attaches
- * request.firebaseIdentity, and attaches request.user only when the interim
- * resolver returns a live local user. DELETION_PENDING / ANONYMIZED local
- * users are denied (401). Full 401/403-code provisioning semantics are locked
- * in Plan 03; this guard keeps Plan 02 compile-green interim behaviour.
+ * Locked precedence (Plan 01.2-03):
+ *  1. invalid/expired/revoked token            -> 401
+ *  2. DELETION_PENDING/ANONYMIZED local user   -> 401 (before provisioning)
+ *  3. email present and emailVerified!==true  -> 403 email_not_verified
+ *  4. no ACTIVE local user (not @AllowUnprovisioned) -> 403 provisioning_required
+ *
+ * The guard attaches request.firebaseIdentity (and the internal raw token for
+ * checkRevoked re-verification) on every authenticated request and attaches
+ * request.user only for a live local user. It never creates a user row. An
+ * admin UID has no ordinary local user here, so it looks unprovisioned and
+ * leaks nothing (Plan 04 owns admin principal resolution).
  */
 @Injectable()
 export class FirebaseAuthGuard implements CanActivate {
@@ -89,41 +79,51 @@ export class FirebaseAuthGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const handler = context.getHandler();
+    const cls = context.getClass();
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [handler, cls]);
     if (isPublic === true) return true;
+    const allowUnprovisioned =
+      this.reflector.getAllAndOverride<boolean>(ALLOW_UNPROVISIONED_KEY, [handler, cls]) === true;
 
     const request = context.switchToHttp().getRequest<AuthRequest>();
     const token = extractBearerToken(request.headers['authorization']);
 
     let identity: VerifiedFirebaseIdentity;
     try {
-      identity = await verifyToken(this.verifier, token);
+      identity = await this.verifier.verifyIdToken(token);
     } catch (error) {
       if (error instanceof FirebaseAuthUnavailableError) {
         throw new ServiceUnavailableException(AUTH_UNAVAILABLE);
       }
-      // Invalid (401 class) and any legacy verifier 401/403 propagate closed.
+      // Invalid (401 class) and any unexpected verifier failure fail closed.
       if (error instanceof FirebaseAuthInvalidError) {
         throw new UnauthorizedException(AUTHENTICATION_FAILED);
       }
-      throw error;
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
     }
     request.firebaseIdentity = identity;
+    request.firebaseToken = token;
 
-    let user: AuthenticatedUser;
+    let user: AuthenticatedUser | null;
     try {
       user = (await this.resolver.resolveVerifiedIdentity({ identity })).user;
     } catch {
       throw new UnauthorizedException(RESOLUTION_FAILED);
     }
+
     if (
-      user.lifecycleStatus === 'DELETION_PENDING' ||
-      user.lifecycleStatus === 'ANONYMIZED'
+      user !== null &&
+      (user.lifecycleStatus === 'DELETION_PENDING' || user.lifecycleStatus === 'ANONYMIZED')
     ) {
       throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
+    if (hasPresentUnverifiedEmail(identity)) {
+      throw new ForbiddenException(EMAIL_NOT_VERIFIED_CODE);
+    }
+    if (user === null) {
+      if (allowUnprovisioned) return true;
+      throw new ForbiddenException(PROVISIONING_REQUIRED_CODE);
     }
     request.user = user;
     return true;
