@@ -12,7 +12,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:test": "bash scripts/test-migrations.sh",
     "openapi:emit": "nest build && node scripts/emit-openapi.cjs",
-    "verify": "pnpm run db:generate && pnpm run typecheck && pnpm run build && pnpm run db:test && pnpm test"
+    "verify": "pnpm run db:generate && pnpm run typecheck && pnpm run build && node scripts/emit-openapi.cjs && pnpm run db:test && pnpm test"
   },
   "dependencies": {
     "@nestjs/common": "12.5.0",

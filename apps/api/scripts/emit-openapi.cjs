@@ -23,6 +23,17 @@ const TEST_ENV = {
 for (const [key, value] of Object.entries(TEST_ENV)) {
   if (process.env[key] === undefined) process.env[key] = value;
 }
+// WR-02: satisfy the credential-required rule (MEDIUM-04c) and the emulator
+// NODE_ENV allowlist (WR-01) in a clean environment, mirroring
+// src/test/setup.ts. Only defaults are filled in; an explicitly configured
+// emulator host / service account / NODE_ENV is never overridden.
+if (
+  process.env['FIREBASE_AUTH_EMULATOR_HOST'] === undefined &&
+  process.env['FIREBASE_SERVICE_ACCOUNT_JSON'] === undefined
+) {
+  process.env['FIREBASE_AUTH_EMULATOR_HOST'] = '127.0.0.1:9099';
+  if (process.env['NODE_ENV'] === undefined) process.env['NODE_ENV'] = 'test';
+}
 
 const { AppModule } = require('../dist/app.module');
 const { PrismaService } = require('../dist/common/database/prisma.service');
