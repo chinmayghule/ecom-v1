@@ -1,74 +1,61 @@
-import type {
-  StoreLifecycleStatus,
-  TombstoneRevocationOutcome,
-  UserLifecycleStatus,
-} from '@prisma/client';
+import type { StoreLifecycleStatus, UserLifecycleStatus } from '@prisma/client';
 
-/**
- * Contracts for the owner-approved identity lifecycle (01-CONTEXT owner
- * resolution 2026-11-17). Lifecycle statuses are derived from the single
- * definition in the Plan 04 Prisma schema; no new state is invented here.
- */
+export type { StoreLifecycleStatus, UserLifecycleStatus };
 
-export type { StoreLifecycleStatus, TombstoneRevocationOutcome, UserLifecycleStatus };
+/** Stable, non-sensitive codes returned by the deletion endpoint (D-13). */
+export type AccountDeletionCode = 'ACCOUNT_ANONYMIZED' | 'DELETION_PENDING';
 
-/**
- * In-flight order statuses are "outstanding obligations" (D-08): they still
- * require restricted completion/refund work. Terminal statuses are not
- * obligations and are retained as anonymized buyer references (D-07).
- */
-export const IN_FLIGHT_ORDER_STATUSES = [
-  'PENDING_PAYMENT',
-  'PAID',
-  'SHIPPED',
-] as const;
-
-/** Stable, non-sensitive codes returned by the deletion endpoint. */
-export type AccountDeletionCode =
-  | 'ACCOUNT_ANONYMIZED'
-  | 'CLOSURE_ACCEPTED'
-  | 'PROVIDER_REVOCATION_FAILED';
-
-/**
- * The only data the HTTP boundary may expose about a deletion. It never
- * carries the Clerk subject, the tombstone digest, a token or any PII.
- */
+/** The only data the HTTP boundary may expose about a deletion. Never a UID. */
 export interface AccountDeletionResult {
   readonly code: AccountDeletionCode;
-  // Interim widened to string in Plan 01.2-02 (CLOSURE_ACCEPTED leaves the
-  // Prisma enum in 0002); Plan 05 rewrites deletion outcomes.
-  readonly lifecycleStatus: string;
+  readonly lifecycleStatus: 'ANONYMIZED' | 'DELETION_PENDING';
 }
 
-/** Provider revocation result recorded against the tombstone. */
-export interface ProviderRevocationResult {
-  readonly outcome: TombstoneRevocationOutcome;
-  readonly attempts: number;
-  /** Sanitized, stable provider error class — never a raw provider message. */
+/** Input for the one deletion endpoint: the raw bearer token, re-verified by
+ * the lifecycle service with checkRevoked before any transaction (D-18). The
+ * target identity is derived only from the verified token — never client input. */
+export interface DeleteAccountInput {
+  readonly token: string;
+}
+
+/** Provider-deletion outcome from the Firebase adapter port. */
+export interface ProviderDeletionOutcome {
+  readonly status: 'DELETED' | 'USER_NOT_FOUND' | 'FAILED';
+  /** Sanitized stable provider error class — never a raw provider message. */
   readonly errorCode: string | null;
 }
 
 /**
- * Port consumed by the lifecycle service and bound to
- * ClerkAccountRevocationService in the identity module. Keeping a port lets
- * the local transaction be tested without provider credentials and keeps the
- * fail-closed sequence explicit: local commit first, provider action after.
+ * Port consumed by the lifecycle service and the deletion sweep; bound to
+ * FirebaseAccountDeletionService (AuthModule) in production. The provider
+ * call happens only AFTER the local DELETION_PENDING commit (ADR-004).
  */
-export const PROVIDER_REVOCATION = Symbol('ProviderRevocation');
-export interface ProviderRevocation {
-  /**
-   * `userId` is the stable, non-PII local id used to attribute the post-commit
-   * provider-outcome audit event; `subjectDigest` keys the tombstone. The raw
-   * Clerk subject is used only for the provider call and is never persisted.
-   */
-  revoke(
-    userId: string,
-    clerkSubject: string,
-    subjectDigest: string,
-  ): Promise<ProviderRevocationResult>;
+export const PROVIDER_ACCOUNT_DELETION = Symbol('ProviderAccountDeletion');
+export interface ProviderAccountDeletion {
+  deleteProviderUser(firebaseUid: string): Promise<ProviderDeletionOutcome>;
 }
 
-/** Config slice this module owns. */
-export interface AccountLifecycleConfig {
-  readonly tombstoneSecret?: string;
+/**
+ * Deprecated interim token retained ONLY so the Plan 01.2-06-owned
+ * phase-01-acceptance suite (which deletes its Clerk-era override when
+ * rewritten) keeps compiling during this wave. Removal lands with Plan 06.
+ */
+export const PROVIDER_REVOCATION = Symbol('ProviderRevocation');
+
+/** Sweep / retry constants (D-05; named per CODING_CONVENTIONS). */
+export const DELETION_SWEEP_INTERVAL_MS = 60_000;
+export const DELETION_SWEEP_BATCH = 10;
+export const DELETION_BACKOFF_BASE_MS = 60_000;
+export const DELETION_BACKOFF_MAX_MS = 3_600_000;
+
+/**
+ * Capped exponential backoff: min(MAX, BASE * 2^attempts) + up to +25% jitter.
+ * `attempts` is the attempt count AFTER the failed attempt being scheduled.
+ */
+export function deletionBackoffMs(attempts: number, random: () => number = Math.random): number {
+  const capped = Math.min(
+    DELETION_BACKOFF_MAX_MS,
+    DELETION_BACKOFF_BASE_MS * 2 ** Math.max(0, attempts),
+  );
+  return Math.round(capped + random() * 0.25 * capped);
 }

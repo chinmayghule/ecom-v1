@@ -93,32 +93,38 @@ export class IdentityController {
     return result.profile;
   }
 
+  /**
+   * Local-first account deletion (D-13): one endpoint for provisioned and
+   * orphan identities. The service re-verifies with checkRevoked, commits the
+   * local DELETION_PENDING denial first, then makes one sync provider attempt:
+   * success/user-not-found -> 204 ANONYMIZED; provider failure -> 202 pending
+   * (durable sweep retries; local denial never rolls back).
+   */
   @Delete('me')
   @AllowUnprovisioned()
   @ApiBearerAuth(BEARER_SECURITY_SCHEME)
   @ApiOperation({
-    summary: 'Request anonymization or staged closure of the current account',
+    summary: 'Delete the current account (local-first; provider cleanup follows)',
   })
   @ApiBody({ type: AccountDeletionRequestDto, required: false })
   @ApiNoContentResponse({
-    description: 'Anonymization completed and provider revocation succeeded.',
+    description: 'Account deleted and finalized locally and at the provider.',
   })
   @ApiResponse({
     status: 202,
     type: AccountDeletionResultDto,
-    description: 'Closure accepted; anonymization waits for outstanding obligations.',
-  })
-  @ApiResponse({
-    status: 409,
-    type: AccountDeletionResultDto,
-    description: 'Provider revocation failed; local access stays denied and is retried.',
+    description:
+      'Deletion accepted locally and pending durable provider cleanup; local access is already denied.',
   })
   async deleteAccount(
-    @CurrentUser() user: AuthenticatedUser,
+    @CurrentFirebaseIdentity() context: CurrentFirebaseContext,
     @Body() _body: AccountDeletionRequestDto,
     @Res() response: DeletionResponse,
   ): Promise<void> {
-    const result = await this.accountLifecycleService.deleteAccount(user);
+    const result = await this.accountLifecycleService.deleteAccount(
+      { token: context.token },
+      this.verifier,
+    );
     if (result.code === 'ACCOUNT_ANONYMIZED') {
       response.status(204).end();
       return;
@@ -127,6 +133,6 @@ export class IdentityController {
       code: result.code,
       lifecycleStatus: result.lifecycleStatus as UserLifecycleStatus,
     };
-    response.status(result.code === 'CLOSURE_ACCEPTED' ? 202 : 409).json(body);
+    response.status(202).json(body);
   }
 }

@@ -1,122 +1,90 @@
 import { Injectable } from '@nestjs/common';
-import type { Prisma, TombstoneRevocationOutcome } from '@prisma/client';
 import { PrismaService } from '../common/database/prisma.service';
-import { IN_FLIGHT_ORDER_STATUSES } from './account-lifecycle.types';
 
 /**
- * Focused persistence for the owner-selected identity lifecycle.
+ * Focused persistence for local-first account deletion (ADR-004, D-08/D-09).
  *
- * Every retained record stays: the user row is never deleted, and store/order
- * rows keep their stable `owner_user_id` / `buyer_user_id` references (D-07).
- * The keyed tombstone is written in the SAME transaction as anonymization so
- * the local deny is authoritative before any provider call (owner resolution
- * 2026-11-17).
+ * ONE transaction denies local access: the user becomes DELETION_PENDING
+ * with email/displayName cleared and firebase_uid retained, a PendingDeletion
+ * row keyed by the LOCAL user id only is upserted, and an audit event is
+ * appended. The provider call happens only after this commit. Finalization
+ * (provider deletion confirmed or user-not-found) clears the UID, removes
+ * the pending row and retains the user row for FK/audit integrity.
+ * Audit details carry stable code classes only — never UID or email.
  */
-
-export interface FinalizeAnonymizationInput {
-  readonly userId: string;
-  readonly subjectDigest: string;
-}
-
 @Injectable()
 export class AccountLifecycleRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Outstanding obligation = an in-flight order where this user is the buyer
-   * OR owns the store. Only these need restricted completion/refund work;
-   * terminal orders are retained references, not obligations (D-08).
+   * Begin deletion for a verified Firebase UID. Provisioned users transition
+   * ACTIVE -> DELETION_PENDING (repeat calls on DELETION_PENDING are safe:
+   * the upsert never duplicates the pending row and no second audit event is
+   * appended). Orphan identities (verified, never provisioned) get a minimal
+   * placeholder user {firebaseUid only, DELETION_PENDING} in the same flow.
    */
-  async hasOutstandingObligations(userId: string): Promise<boolean> {
-    const count = await this.prisma.order.count({
-      where: {
-        status: { in: [...IN_FLIGHT_ORDER_STATUSES] },
-        OR: [{ buyerUserId: userId }, { store: { ownerUserId: userId } }],
-      },
-    });
-    return count > 0;
-  }
-
-  async currentStatus(userId: string) {
-    const row = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { lifecycleStatus: true },
-    });
-    return row?.lifecycleStatus;
-  }
-
-  /**
-   * The authoritative local deny marker for a subject digest. Used after a
-   * uniqueness conflict to see whether the winning request already finalized
-   * the provider outcome (WR-02).
-   */
-  async tombstoneFor(_subjectDigest: string) {
-    // Interim (Plan 01.2-02): identity_tombstones dropped in 0002; Plan 05
-    // rewrites deletion around PendingDeletion. No tombstone row exists.
-    return null;
-  }
-
-  /**
-   * Closure accepted: stop new sales, retain records, keep the completion path.
-   *
-   * Idempotent: the obligation check and the mutations share one transaction,
-   * and audit events are appended only for transitions that actually changed
-   * rows, so repeated requests never inflate the append-only log (WR-04).
-   * Returns false when no obligations remain (caller should finalize instead).
-   */
-  async acceptClosure(userId: string): Promise<boolean> {
+  async beginDeletion(firebaseUid: string): Promise<{ readonly userId: string }> {
     return this.prisma.$transaction(async (tx) => {
-      const obligations = await tx.order.count({
-        where: {
-          status: { in: [...IN_FLIGHT_ORDER_STATUSES] },
-          OR: [{ buyerUserId: userId }, { store: { ownerUserId: userId } }],
-        },
-      });
-      if (obligations === 0) return false;
-
-      const userUpdate = await tx.user.updateMany({
-        // Interim (Plan 01.2-02): CLOSURE_* left the Prisma enum in 0002;
-        // Plan 05 rewrites staged closure. Keep the row ACTIVE here.
-        where: { id: userId, lifecycleStatus: { in: ['ACTIVE'] } },
-        data: { lifecycleStatus: 'ACTIVE' },
-      });
-      // CLOSED stops new sales while the owner keeps restricted completion
-      // actions. MERCHANT capability is deliberately retained (D-08/D-09).
-      await tx.store.updateMany({
-        where: { ownerUserId: userId, status: { in: ['ACTIVE', 'CLOSURE_REQUESTED'] } },
-        data: { status: 'CLOSED' },
-      });
-      // Admin is an explicit, separately granted capability: closure removes
-      // it, scoped to this user only.
-      const revokedCapabilities = await tx.userCapability.deleteMany({
-        where: { userId, capability: 'ADMIN' },
+      const existing = await tx.user.findUnique({
+        where: { firebaseUid },
+        select: { id: true, lifecycleStatus: true },
       });
 
-      const events: Prisma.LifecycleEventCreateManyInput[] = [];
-      if (userUpdate.count > 0) {
-        events.push({ userId, eventType: 'CLOSURE_REQUESTED' });
-        events.push({ userId, eventType: 'CLOSURE_ACCEPTED' });
+      let userId: string;
+      let transitioned = false;
+      if (existing === null) {
+        const created = await tx.user.create({
+          data: {
+            firebaseUid,
+            email: null,
+            displayName: null,
+            lifecycleStatus: 'DELETION_PENDING',
+          },
+          select: { id: true },
+        });
+        userId = created.id;
+        transitioned = true;
+      } else {
+        userId = existing.id;
+        const updated = await tx.user.updateMany({
+          where: { id: userId, lifecycleStatus: { in: ['ACTIVE', 'DELETION_PENDING'] } },
+          data: {
+            lifecycleStatus: 'DELETION_PENDING',
+            email: null,
+            displayName: null,
+          },
+        });
+        transitioned = updated.count > 0 && existing.lifecycleStatus !== 'DELETION_PENDING';
       }
-      if (revokedCapabilities.count > 0) {
-        events.push({ userId, eventType: 'CAPABILITY_REVOKED', detail: 'ADMIN' });
+
+      await tx.pendingDeletion.upsert({
+        where: { userId },
+        create: { userId, attempts: 0, status: 'PENDING', nextAttemptAt: new Date() },
+        update: {},
+      });
+
+      if (transitioned) {
+        await tx.lifecycleEvent.create({
+          data: {
+            userId,
+            eventType: 'PROFILE_ANONYMIZED',
+            outcome: 'DELETION_PENDING',
+          },
+        });
       }
-      if (events.length > 0) {
-        await tx.lifecycleEvent.createMany({ data: events });
-      }
-      return true;
+      return { userId };
     });
   }
 
   /**
-   * Final anonymization: profile PII cleared, stable local id and every
-   * store/order reference retained, ADMIN removed, and the permanent keyed
-   * tombstone inserted — all in one transaction. No raw Clerk subject is
-   * stored; only the HMAC digest. No legal retention period is set.
+   * Finalize after confirmed provider deletion (or user-not-found): the user
+   * becomes ANONYMIZED, firebase_uid is cleared, the pending row is removed,
+   * and any legacy ADMIN capability row is dropped — all in one transaction.
    */
-  async finalizeAnonymization(input: FinalizeAnonymizationInput): Promise<void> {
+  async finalizeDeletion(userId: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
-        where: { id: input.userId },
+        where: { id: userId },
         data: {
           lifecycleStatus: 'ANONYMIZED',
           email: null,
@@ -124,51 +92,93 @@ export class AccountLifecycleRepository {
           firebaseUid: null,
         },
       });
-      await tx.userCapability.deleteMany({ where: { userId: input.userId, capability: 'ADMIN' } });
-      // Interim (Plan 01.2-02): tombstone create removed with the 0002 table drop (Plan 05).
-      void input.subjectDigest;
-      await tx.lifecycleEvent.createMany({
-        data: [
-          { userId: input.userId, eventType: 'PROFILE_ANONYMIZED' },
-          { userId: input.userId, eventType: 'CAPABILITY_REVOKED', detail: 'ADMIN' },
-          { userId: input.userId, eventType: 'TOMBSTONE_WRITTEN' },
-        ],
+      await tx.userCapability.deleteMany({ where: { userId, capability: 'ADMIN' } });
+      await tx.pendingDeletion.deleteMany({ where: { userId } });
+      await tx.lifecycleEvent.create({
+        data: { userId, eventType: 'PROFILE_ANONYMIZED', outcome: 'ANONYMIZED' },
       });
     });
   }
 
   /**
-   * Records the provider outcome after the local commit. A provider failure
-   * only updates the tombstone's bookkeeping and appends an audit event — it
-   * never restores local access or reverses anonymization (fail closed).
-   *
-   * The appended event is attributed with the stable, non-PII `userId` so it
-   * can be joined to the account/tombstone without storing the raw Clerk
-   * subject or the subject digest in the append-only event log. The event is a
-   * new INSERT (the table's append-only trigger rejects UPDATE/DELETE), so no
-   * schema change or migration is needed: `user_id` already exists and is
-   * nullable.
+   * Record a failed provider attempt against the pending row: attempts+1,
+   * sanitized error class, next_attempt_at from capped backoff. Local denial
+   * is untouched — a provider failure NEVER restores access (T-1.2-09).
    */
-  async recordProviderOutcome(
+  async recordDeletionFailure(
     userId: string,
-    subjectDigest: string,
-    outcome: TombstoneRevocationOutcome,
-    attempts: number,
-    errorCode: string | null,
+    errorCode: string,
+    nextAttemptAt: Date,
   ): Promise<void> {
-    // Interim (Plan 01.2-02): tombstone table dropped in 0002; only the
-    // audit event below is recorded until Plan 05 rewrites deletion.
-    void attempts;
-    await this.prisma.lifecycleEvent.create({
-      data: {
-        // Stable local id attributes the event to the account without any PII.
-        userId,
-        eventType:
-          outcome === 'REVOKED' ? 'PROVIDER_REVOCATION_SUCCEEDED' : 'PROVIDER_REVOCATION_FAILED',
-        outcome,
-        // errorCode is a sanitized stable class; no provider message is logged.
-        detail: errorCode,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.pendingDeletion.update({
+        where: { userId },
+        data: {
+          attempts: { increment: 1 },
+          lastErrorCode: errorCode,
+          nextAttemptAt,
+          status: 'PENDING',
+        },
+      });
+      await tx.lifecycleEvent.create({
+        data: {
+          userId,
+          eventType: 'PROVIDER_REVOCATION_FAILED',
+          outcome: 'FAILED',
+          detail: errorCode,
+        },
+      });
     });
+  }
+
+  /** UID resolution at attempt time only (D-09): the pending row never copies it. */
+  async findFirebaseUidByUserId(userId: string): Promise<string | null> {
+    const row = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { firebaseUid: true },
+    });
+    return row?.firebaseUid ?? null;
+  }
+
+  /**
+   * Claim due pending rows for one sweep run. Each row is claimed with an
+   * atomic conditional update (next_attempt_at pushed to a short lease) so a
+   * concurrent or crashed runner cannot double-drive it; a crashed attempt
+   * becomes due again when the lease lapses. Returns claimed rows carrying
+   * the LOCAL user id only.
+   */
+  async claimDuePendingDeletions(
+    now: Date,
+    batch: number,
+    leaseMs: number,
+  ): Promise<readonly { readonly userId: string; readonly attempts: number }[]> {
+    const due = await this.prisma.pendingDeletion.findMany({
+      where: {
+        status: 'PENDING',
+        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+      },
+      select: { id: true, userId: true, attempts: true, nextAttemptAt: true },
+      orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }],
+      take: batch,
+    });
+
+    const claimed: { userId: string; attempts: number }[] = [];
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    for (const row of due) {
+      const result = await this.prisma.pendingDeletion.updateMany({
+        where: {
+          id: row.id,
+          status: 'PENDING',
+          ...(row.nextAttemptAt === null
+            ? { nextAttemptAt: null }
+            : { nextAttemptAt: row.nextAttemptAt }),
+        },
+        data: { nextAttemptAt: leaseUntil },
+      });
+      if (result.count === 1) {
+        claimed.push({ userId: row.userId, attempts: row.attempts });
+      }
+    }
+    return claimed;
   }
 }
