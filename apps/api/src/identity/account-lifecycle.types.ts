@@ -36,9 +36,9 @@ export interface ProviderAccountDeletion {
 }
 
 /**
- * Deprecated interim token retained ONLY so the Plan 01.2-06-owned
- * phase-01-acceptance suite (which deletes its Clerk-era override when
- * rewritten) keeps compiling during this wave. Removal lands with Plan 06.
+ * Deprecated interim token retained ONLY so the phase-01-acceptance suite
+ * (rewritten by Plan 01.2-07, which deletes its legacy override) keeps
+ * compiling during this wave. Removal lands with Plan 07.
  */
 export const PROVIDER_REVOCATION = Symbol('ProviderRevocation');
 

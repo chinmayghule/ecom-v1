@@ -75,11 +75,6 @@ export class IdentityService implements IdentityResolver {
 
   async resolveVerifiedIdentity(input: ResolveVerifiedIdentityInput): Promise<ResolvedIdentity> {
     const { identity } = input;
-    // Firebase-only (Plan 01.2-03): the legacy Clerk union member is rejected
-    // closed rather than normalized; Clerk files are removed by Plan 06.
-    if ('clerkUserId' in identity) {
-      throw new UnauthorizedException(AUTHENTICATION_FAILED);
-    }
     const existing = await this.repository.findByFirebaseUid(identity.firebaseUid);
     if (existing === undefined) {
       return Object.freeze<ResolvedIdentity>({ user: null, created: false });

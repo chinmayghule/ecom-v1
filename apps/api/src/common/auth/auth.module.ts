@@ -3,7 +3,6 @@ import { IdentityModule } from '../../identity/identity.module';
 import { CapabilityGuard } from '../authorization/capability.guard';
 import { FIREBASE_TOKEN_VERIFIER } from './auth.types';
 import { AdminAuthGuard } from './admin-auth.guard';
-import { ClerkAuthGuard } from './clerk-auth.guard';
 import { FirebaseAuthGuard } from './firebase-auth.guard';
 import { FirebaseTokenVerifierService } from './firebase-token-verifier';
 import { PROVIDER_ACCOUNT_DELETION } from '../../identity/account-lifecycle.types';
@@ -35,8 +34,7 @@ export function buildCorsOptions(webOrigins: readonly string[]): ApiCorsOptions 
  * globally; the resolver dependency comes from IdentityModule, so application
  * authorization stays rooted in local database state.
  *
- * ClerkAuthGuard/exports remain interim (Plans 03/06 remove the Clerk files);
- * the live global guard is FirebaseAuthGuard via FIREBASE_TOKEN_VERIFIER.
+ * The live global guard is FirebaseAuthGuard via FIREBASE_TOKEN_VERIFIER.
  * AdminAuthGuard is provided here (not globally registered in main.ts): it
  * needs both the verifier seam and IdentityModule's AdminAccountService,
  * and IdentityModule cannot import this module without a cycle. No shipped
@@ -48,7 +46,6 @@ export function buildCorsOptions(webOrigins: readonly string[]): ApiCorsOptions 
     { provide: FIREBASE_TOKEN_VERIFIER, useClass: FirebaseTokenVerifierService },
     FirebaseAuthGuard,
     AdminAuthGuard,
-    ClerkAuthGuard,
     CapabilityGuard,
     FirebaseAccountDeletionService,
     { provide: PROVIDER_ACCOUNT_DELETION, useExisting: FirebaseAccountDeletionService },
@@ -62,7 +59,6 @@ export function buildCorsOptions(webOrigins: readonly string[]): ApiCorsOptions 
     FIREBASE_TOKEN_VERIFIER,
     FirebaseAuthGuard,
     AdminAuthGuard,
-    ClerkAuthGuard,
     CapabilityGuard,
   ],
 })

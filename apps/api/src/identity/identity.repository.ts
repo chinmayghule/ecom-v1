@@ -1,22 +1,6 @@
-import { createHmac } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { ApplicationCapability } from '../common/auth/auth.types';
 import { PrismaService } from '../common/database/prisma.service';
-
-/**
- * Keyed permanent tombstone digest (owner resolution 2026-11-17): an HMAC of
- * the Firebase UID with a server-side secret. No raw Firebase UID,
- * email or other PII is ever stored in the tombstone table. Plan 08 writes the
- * same digest in the same transaction as anonymization.
- *
- * TOMBSTONE_SECRET is immutable key material: validateEnv() rejects weak values,
- * but rotating or losing it makes every stored digest stop matching, which
- * would re-open deleted subjects. Rotation requires a key-version migration
- * that re-hashes all existing tombstones (see docs/identity/account-deletion.md).
- */
-export function subjectDigestFor(firebaseUid: string, tombstoneSecret: string): string {
-  return createHmac('sha256', tombstoneSecret).update(firebaseUid, 'utf8').digest('hex');
-}
 
 export interface LocalUserRecord {
   readonly id: string;
@@ -50,13 +34,6 @@ const USER_SELECT = {
 @Injectable()
 export class IdentityRepository {
   constructor(private readonly prisma: PrismaService) {}
-
-  async isTombstoned(_subjectDigest: string): Promise<boolean> {
-    // Interim (Plan 01.2-02): IdentityTombstone model/table dropped in 0002.
-    // Pending-deletion denial replaces this check in Plan 05; return false so
-    // the not-yet-rewritten lifecycle flow still compiles/runs read-only.
-    return false;
-  }
 
   async findByFirebaseUid(firebaseUid: string): Promise<LocalUserRecord | undefined> {
     const row = await this.prisma.user.findUnique({

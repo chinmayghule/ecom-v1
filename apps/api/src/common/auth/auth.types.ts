@@ -1,9 +1,9 @@
 /**
- * Contracts shared by the Clerk auth boundary and the local identity module.
+ * Contracts shared by the Firebase auth boundary and the local identity module.
  *
- * Clerk is the credential/session authority; every application capability and
- * authorization decision comes from local database state, never from Clerk
- * metadata or client input.
+ * Firebase Authentication is the credential/session authority; every
+ * application capability and authorization decision comes from local
+ * database state, never from token claims or client input.
  */
 
 export type ApplicationCapability = 'CUSTOMER' | 'MERCHANT' | 'ADMIN';
@@ -64,16 +64,7 @@ export class FirebaseAuthUnavailableError extends Error {
   }
 }
 
-/** The small set of typed claims required from a verified Clerk session. */
-export interface VerifiedClerkIdentity {
-  readonly clerkUserId: string;
-  readonly email: string;
-  readonly displayName: string;
-  readonly emailVerified: boolean;
-}
-
-/**
- * The local profile copy is nullable for exactly one reason: account deletion
+/** The local profile copy is nullable for exactly one reason: account deletion
  * anonymizes personal fields (email/display name are cleared to NULL) while the
  * stable local user ID and capability rows survive. A live, non-anonymized
  * account always has both values populated; `null` therefore means
@@ -82,24 +73,11 @@ export interface VerifiedClerkIdentity {
 export interface AuthenticatedUser {
   readonly id: string;
   readonly firebaseUid: string;
-  /** Deprecated interim alias (same value) until Plans 03/05/06 remove Clerk runtime files. */
-  readonly clerkUserId?: string;
   readonly lifecycleStatus?: string;
   readonly email: string | null;
   readonly displayName: string | null;
   readonly capabilities: readonly ApplicationCapability[];
 }
-
-export interface ClerkTokenVerifier {
-  verify(token: string): Promise<VerifiedClerkIdentity>;
-}
-
-/**
- * Deprecated interim alias for FIREBASE_TOKEN_VERIFIER (same symbol) so the
- * not-yet-rewritten Clerk-era specs/providers keep compiling until Plans
- * 03/05/06 remove them. New code must use FIREBASE_TOKEN_VERIFIER.
- */
-export const CLERK_TOKEN_VERIFIER = FIREBASE_TOKEN_VERIFIER;
 
 /** Runtime injection token for the cross-module identity resolver contract. */
 export const IDENTITY_RESOLVER = Symbol('IdentityResolver');
@@ -113,7 +91,7 @@ export interface IdentityResolutionResult {
 /** Cross-module contract consumed by the global guard (see CODING_CONVENTIONS). */
 export interface IdentityResolver {
   resolveVerifiedIdentity(input: {
-    readonly identity: VerifiedFirebaseIdentity | VerifiedClerkIdentity;
+    readonly identity: VerifiedFirebaseIdentity;
   }): Promise<IdentityResolutionResult>;
 }
 
@@ -130,8 +108,7 @@ export function parseWebOrigins(value: string): readonly string[] {
 /**
  * True only for a normalized http(s) origin (scheme + host + optional port),
  * with no path, query, fragment, credentials or trailing slash. Used to reject
- * malformed authorized-parties entries rather than silently dropping them,
- * which would weaken the Clerk `azp` check (CR-01).
+ * malformed CORS_ORIGINS entries rather than silently dropping them.
  */
 export function isValidWebOrigin(value: string): boolean {
   try {

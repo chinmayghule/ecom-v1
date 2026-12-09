@@ -117,15 +117,8 @@ beforeAll(async () => {
   // every required variable explicitly before constructing PrismaService.
   process.env['DATABASE_URL'] = databaseUrl;
   process.env['DIRECT_URL'] = databaseUrl;
-  process.env['CLERK_SECRET_KEY'] = 'sk_test_placeholder';
   process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
   process.env['CORS_ORIGINS'] = 'http://localhost:3000';
-  process.env['CLERK_JWT_KEY'] = 'jwt_test_placeholder';
-  process.env['CLERK_WEB_ORIGIN'] = 'http://localhost:3000';
-  process.env['CLERK_ISSUER'] = 'https://clerk.example.test';
-  process.env['CLERK_AUDIENCE'] = 'clerk.example.test';
-  process.env['ADMIN_EMAILS'] = 'owner@example.test';
-  process.env['TOMBSTONE_SECRET'] = 'test-tombstone-hmac-secret';
   prisma = new PrismaService();
   await prisma.onModuleInit();
   service = new IdentityService(new IdentityRepository(prisma));

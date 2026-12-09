@@ -5,7 +5,7 @@ import { HealthService, type LivenessStatus, type ReadinessStatus } from './heal
 
 /**
  * Explicit health routes. Both are public by contract so container orchestrators
- * and local reviewers can probe them without a Clerk session (Plan 06's global
+ * and local reviewers can probe them without a Firebase session (the global
  * guard honours the @IsPublic metadata).
  */
 @ApiTags('health')

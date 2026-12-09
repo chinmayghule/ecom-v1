@@ -27,13 +27,10 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgresql://ecom:ecom_local_dev@postgres:5432/ecom_dev
       DIRECT_URL: postgresql://ecom:ecom_local_dev@postgres:5432/ecom_dev
-      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-sk_test_local_placeholder}
-      CLERK_JWT_KEY: ${CLERK_JWT_KEY:-local_dev_jwt_key_placeholder}
-      CLERK_WEB_ORIGIN: ${CLERK_WEB_ORIGIN:-http://localhost:3000}
-      CLERK_ISSUER: ${CLERK_ISSUER:-https://clerk.example.test}
-      CLERK_AUDIENCE: ${CLERK_AUDIENCE:-clerk.example.test}
-      ADMIN_EMAILS: ${ADMIN_EMAILS:-owner@example.test}
-      TOMBSTONE_SECRET: ${TOMBSTONE_SECRET:-local_dev_tombstone_secret_change_me}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-demo-ecom-test}
+      # Local Compose only — the emulator runs on the host; never in production.
+      FIREBASE_AUTH_EMULATOR_HOST: ${FIREBASE_AUTH_EMULATOR_HOST:-host.docker.internal:9099}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
     ports:
       - "3000:3000"
     depends_on:

@@ -37,8 +37,8 @@ export function hasRequiredCapability(
  * Action-level authorization guard.
  *
  * Reads the required capability only from Reflector metadata and the caller
- * only from the request's `user`, which the global Clerk guard attaches after
- * verification. It never inspects body, query, params, headers or Clerk claims
+ * only from the request's `user`, which the global Firebase guard attaches after
+ * verification. It never inspects body, query, params, headers or token claims
  * for a role/owner field, so a client cannot supply its own authorization.
  */
 @Injectable()

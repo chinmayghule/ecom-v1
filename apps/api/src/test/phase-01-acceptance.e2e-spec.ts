@@ -3,35 +3,36 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { UnauthorizedException, type INestApplication } from '@nestjs/common';
+import { type INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../app.module';
 import {
-  CLERK_TOKEN_VERIFIER,
-  type VerifiedClerkIdentity,
+  FIREBASE_TOKEN_VERIFIER,
+  FirebaseAuthInvalidError,
+  type VerifiedFirebaseIdentity,
 } from '../common/auth/auth.types';
-import { ClerkAuthGuard } from '../common/auth/clerk-auth.guard';
+import { FirebaseAuthGuard } from '../common/auth/firebase-auth.guard';
 import { CapabilityGuard } from '../common/authorization/capability.guard';
 import { PrismaService } from '../common/database/prisma.service';
 import { ApiExceptionFilter } from '../common/errors/api-exception.filter';
 import { ApiValidationPipe } from '../common/validation/validation.pipe';
 import { PROVIDER_REVOCATION } from '../identity/account-lifecycle.types';
-import { subjectDigestFor } from '../identity/identity.repository';
 import { PrivateResourceFixtureModule } from './fixtures/private-resource.fixture';
 
 /**
  * Phase-level acceptance matrix. It composes the outcomes already proven by
  * the focused identity, capability, ownership and deletion suites into the
  * observable Phase 1 guarantees, against ONE real disposable PostgreSQL
- * database. No live Clerk credential, demo seed, sleep or skipped test is
- * used: the verifier is a deterministic signed-claim seam and the provider
+ * database. No live Firebase credential, demo seed, sleep or skipped test is
+ * used: the verifier is a deterministic claim seam and the provider
  * revocation port is stubbed, while the REAL IdentityService resolver, guards,
  * validation pipe, exception filter and AccountLifecycleService run.
+ *
+ * Interim (Plan 01.2-06): fixtures swapped to the Firebase seam so the provider
+ * purge could land; behavioral assertions are rewritten by Plan 01.2-07.
  */
-
-const TOMBSTONE_SECRET = 'acceptance-tombstone-secret';
 
 const TOKEN_SUBJECTS: Readonly<Record<string, string>> = Object.freeze({
   'owner-token': 'sub-acceptance-owner',
@@ -152,42 +153,41 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     // beforeAll runs before the shared setup file's per-test env defaults.
     process.env['DATABASE_URL'] = databaseUrl;
     process.env['DIRECT_URL'] = databaseUrl;
-    process.env['CLERK_SECRET_KEY'] = 'sk_test_placeholder';
-  process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
-  process.env['CORS_ORIGINS'] = 'http://localhost:3000';
-    process.env['CLERK_JWT_KEY'] = 'jwt_test_placeholder';
-    process.env['CLERK_WEB_ORIGIN'] = 'http://localhost:3000';
-    process.env['CLERK_ISSUER'] = 'https://clerk.example.test';
-    process.env['CLERK_AUDIENCE'] = 'clerk.example.test';
-    process.env['ADMIN_EMAILS'] = 'owner@example.test';
-    process.env['TOMBSTONE_SECRET'] = TOMBSTONE_SECRET;
+    process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
+    process.env['CORS_ORIGINS'] = 'http://localhost:3000';
 
     const verifier = {
-      verify: vi.fn(async (token: string): Promise<VerifiedClerkIdentity> => {
-        if (token === 'invalid-token') {
-          throw new UnauthorizedException('Authentication is required.');
+      verifyIdToken: vi.fn(async (token: string): Promise<VerifiedFirebaseIdentity> => {
+        if (token === 'invalid-token' || token === 'missing-claim-token') {
+          throw new FirebaseAuthInvalidError('auth/invalid-id-token');
         }
-        if (token === 'missing-claim-token') {
-          throw new UnauthorizedException('A required session claim is missing.');
-        }
-        const clerkUserId = subjectFor(token);
+        const firebaseUid = subjectFor(token);
         const claim = claims[token];
         if (claim === undefined) {
-          throw new UnauthorizedException('Authentication is required.');
+          throw new FirebaseAuthInvalidError('auth/invalid-id-token');
         }
         return {
-          clerkUserId,
+          firebaseUid,
           email: claim.email,
-          displayName: claim.displayName,
           emailVerified: claim.emailVerified,
         };
       }),
+      getUser: vi.fn(async (uid: string) => {
+        const token = Object.keys(TOKEN_SUBJECTS).find((key) => TOKEN_SUBJECTS[key] === uid);
+        const claim = token !== undefined ? claims[token] : undefined;
+        if (claim === undefined) {
+          throw new FirebaseAuthInvalidError('auth/user-not-found');
+        }
+        return { uid, email: claim.email, emailVerified: true, disabled: false };
+      }),
+      deleteUser: vi.fn(async () => undefined),
+      revokeRefreshTokens: vi.fn(async () => undefined),
     };
 
     const testModule: TestingModule = await Test.createTestingModule({
       imports: [AppModule, PrivateResourceFixtureModule],
     })
-      .overrideProvider(CLERK_TOKEN_VERIFIER)
+      .overrideProvider(FIREBASE_TOKEN_VERIFIER)
       .useValue(verifier)
       .overrideProvider(PROVIDER_REVOCATION)
       .useValue({
@@ -203,7 +203,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     app = testModule.createNestApplication();
     app.useGlobalPipes(new ApiValidationPipe());
     app.useGlobalFilters(new ApiExceptionFilter({ error: (): void => undefined }));
-    app.useGlobalGuards(testModule.get(ClerkAuthGuard), testModule.get(CapabilityGuard));
+    app.useGlobalGuards(testModule.get(FirebaseAuthGuard), testModule.get(CapabilityGuard));
     await app.init();
   });
 
@@ -440,7 +440,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     expect(order.buyerUserId).toBe(customerId);
     expect(order.status).toBe('DELIVERED');
 
-    // Interim (Plan 01.2-02): tombstone dropped in 0002; Plan 05 rewrites.
+    // The provider UID never appears in serialized local profiles.
     expect(JSON.stringify(user)).not.toContain(subjectFor('customer-token'));
   });
 

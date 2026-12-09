@@ -8,8 +8,8 @@
 # database and applies/reset/re-applies the committed migration itself.
 #
 # No real credentials are accepted or printed. All env values below are
-# non-secret local placeholders; real Clerk credentials belong in a gitignored
-# .env override and are only needed for the manual browser journeys (Phase 5).
+# non-secret local placeholders; the Firebase Auth emulator (demo project)
+# needs zero credentials.
 #
 # Docker is used when its daemon is reachable; otherwise the supported local
 # initdb/pg_ctl fallback (same as Plans 01-04/01-05/01-08) is used. The Docker
@@ -26,13 +26,8 @@ die() { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
 
 # Non-secret deterministic placeholders. Never echo these values.
 export NODE_ENV=test
-export CLERK_SECRET_KEY=sk_test_placeholder
-export CLERK_JWT_KEY=jwt_test_placeholder
-export CLERK_WEB_ORIGIN=http://localhost:3000
-export CLERK_ISSUER=https://clerk.example.test
-export CLERK_AUDIENCE=clerk.example.test
-export ADMIN_EMAILS=owner@example.test
-export TOMBSTONE_SECRET=local_verify_tombstone_secret
+export FIREBASE_PROJECT_ID=demo-ecom-test
+export CORS_ORIGINS=http://localhost:3000
 
 log '==> [1/7] Vite+ check (lint; strict TS typecheck is an explicit API gate step)'
 pnpm run check

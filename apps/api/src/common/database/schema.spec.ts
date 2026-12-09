@@ -333,7 +333,7 @@ describe('identity foundation migration on a real PostgreSQL database', () => {
         'SELECT count(*)::text AS count FROM users WHERE firebase_uid IS NULL',
       );
       expect(nullCount.rows[0]?.count).toBe('2');
-      // admin_accounts table has no clerk/tombstone columns.
+      // admin_accounts table has no legacy provider-subject/tombstone columns.
       const columns = await client.query<{ column_name: string }>(
         "SELECT column_name FROM information_schema.columns " +
           "WHERE table_schema = 'public' AND table_name = 'pending_deletions'",

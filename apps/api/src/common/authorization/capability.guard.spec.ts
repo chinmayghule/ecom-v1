@@ -18,7 +18,6 @@ import { RequireCapability } from './require-capability.decorator';
 
 const CUSTOMER: AuthenticatedUser = Object.freeze({
   id: 'local-customer',
-  clerkUserId: 'sub-customer',
   firebaseUid: 'sub-customer',
   email: 'customer@example.test',
   displayName: 'Customer',
@@ -27,7 +26,6 @@ const CUSTOMER: AuthenticatedUser = Object.freeze({
 
 const ADMIN: AuthenticatedUser = Object.freeze({
   id: 'local-admin',
-  clerkUserId: 'sub-admin',
   firebaseUid: 'sub-admin',
   email: 'admin@example.test',
   displayName: 'Admin',
@@ -58,7 +56,7 @@ class CapabilityProbeController {
 }
 
 /**
- * Capability decisions are tested in isolation from Clerk verification: an
+ * Capability decisions are tested in isolation from token verification: an
  * attach-user guard stands in for the global auth guard and sets ONLY the
  * server-resolved local user. Client-supplied role/user fields are never read.
  */

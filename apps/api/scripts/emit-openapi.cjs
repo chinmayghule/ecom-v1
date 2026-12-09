@@ -2,7 +2,7 @@
  * Emit the single deterministic OpenAPI baseline artifact for local inspection.
  *
  * It boots the real AppModule with a stubbed PrismaService and placeholder
- * environment values (no database connection, no Clerk call), reuses the one
+ * environment values (no database connection, no Firebase call), reuses the one
  * OpenAPI assembler from dist/openapi.js, and writes to a gitignored location.
  * Phase 4 owns the contract freeze and the generated frontend client.
  */
@@ -17,13 +17,8 @@ const { Test } = require('@nestjs/testing');
 const TEST_ENV = {
   DATABASE_URL: 'postgresql://test@127.0.0.1:5432/ecom_test',
   DIRECT_URL: 'postgresql://test@127.0.0.1:5432/ecom_test',
-  CLERK_SECRET_KEY: 'sk_test_placeholder',
-  CLERK_JWT_KEY: 'jwt_test_placeholder',
-  CLERK_WEB_ORIGIN: 'http://localhost:3000',
-  CLERK_ISSUER: 'https://clerk.example.test',
-  CLERK_AUDIENCE: 'clerk.example.test',
-  ADMIN_EMAILS: 'owner@example.test',
-  TOMBSTONE_SECRET: 'tombstone-test-placeholder',
+  FIREBASE_PROJECT_ID: 'demo-ecom-test',
+  CORS_ORIGINS: 'http://localhost:3000',
 };
 for (const [key, value] of Object.entries(TEST_ENV)) {
   if (process.env[key] === undefined) process.env[key] = value;

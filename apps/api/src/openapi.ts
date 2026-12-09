@@ -39,7 +39,7 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
         type: 'http',
         scheme: 'bearer',
         bearerFormat: 'JWT',
-        description: 'Clerk-issued session token (verify via @clerk/backend).',
+        description: 'Firebase ID token (verified server-side via the Admin SDK).',
       },
       BEARER_SECURITY_SCHEME,
     )

@@ -3,7 +3,7 @@ import { afterEach, beforeEach } from 'vitest';
 /**
  * Deterministic, non-secret environment defaults for every API suite.
  *
- * Nothing here reads a live database, Clerk credential or demo seed. Original
+ * Nothing here reads a live database, Firebase credential or demo seed. Original
  * values are captured once and restored between tests so environment state
  * cannot leak across suites or into a shared worker.
  */
@@ -11,7 +11,7 @@ const TEST_ENV_DEFAULTS: Readonly<Record<string, string>> = Object.freeze({
   NODE_ENV: 'test',
   TZ: 'UTC',
   // Non-secret placeholders so a Nest app importing PrismaModule can compile in
-  // the baseline harness without a live database or real Clerk credentials.
+  // the baseline harness without a live database or real Firebase credentials.
   DATABASE_URL: 'postgresql://test@127.0.0.1:5432/ecom_test',
   DIRECT_URL: 'postgresql://test@127.0.0.1:5432/ecom_test',
   FIREBASE_PROJECT_ID: 'demo-ecom-test',

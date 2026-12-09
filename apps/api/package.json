@@ -15,7 +15,6 @@
     "verify": "pnpm run db:generate && pnpm run typecheck && pnpm run build && pnpm run db:test && pnpm test"
   },
   "dependencies": {
-    "@clerk/backend": "3.29.0",
     "@nestjs/common": "12.5.0",
     "@nestjs/config": "12.1.1",
     "@nestjs/core": "12.5.0",
