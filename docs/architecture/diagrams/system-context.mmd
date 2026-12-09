@@ -1,0 +1,41 @@
+flowchart TB
+  subgraph Actors
+    C[Customer]
+    M[Merchant]
+    A[Administrator]
+  end
+
+  subgraph Client[Browser]
+    WEB[Next.js web application<br/>storefront · merchant workspace · admin console]
+  end
+
+  subgraph Platform[Application platform]
+    API[NestJS modular monolith<br/>REST API · OpenAPI contract<br/>in-process job processing]
+    MOCK[Mock payment adapter<br/>deterministic scenarios]
+  end
+
+  subgraph Data[Data]
+    DB[(Neon PostgreSQL<br/>sole application database)]
+  end
+
+  subgraph Identity[Identity provider]
+    FB[Firebase Authentication<br/>ordinary and admin user records]
+  end
+
+  CRON[cron-job.org<br/>scheduled dispatch trigger]
+  IMG[External image hosts<br/>free-stock URLs]
+
+  C --> WEB
+  M --> WEB
+  A --> WEB
+  WEB -->|HTTPS + Firebase ID token| API
+  WEB -->|sign-in / token refresh| FB
+  WEB -->|admin sign-in| FB
+  WEB -->|image URLs| IMG
+  API -->|verify ID token / Admin SDK| FB
+  API -->|Prisma pooled connection| DB
+  API --> MOCK
+  CRON -->|authenticated HTTPS POST, secret header| API
+
+  classDef external fill:#eeeeee,stroke:#666666
+  class FB,IMG,CRON external

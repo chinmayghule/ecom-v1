@@ -1,0 +1,54 @@
+sequenceDiagram
+  participant S as cron-job.org
+  participant A as API job processing
+  participant D as PostgreSQL
+  participant F as Firebase Authentication
+  participant ADM as Admin background processes
+
+  Note over S: Scheduler runs two daily requests, the second request is sent 2–5 minutes after the first. Both are best effort and may fail on cold start - later runs recover, and no execution is guaranteed.
+  S->>A: HTTPS POST /internal/jobs/run (secret header)
+  A->>A: Verify secret header
+  alt header missing or invalid
+    A-->>S: 401 rejected
+  else header valid but request not permitted
+    A-->>S: 403 forbidden
+  else header valid and capacity available
+    A-->>S: 202 accepted (dispatch acknowledged, not job success)
+    A->>D: Reap expired leases
+    A->>D: Claim due jobs within max-jobs/time budget (FOR UPDATE SKIP LOCKED)
+    loop each claimed job
+      alt FIREBASE_DELETE_IDENTITY
+        A->>F: deleteUser(uid)
+        alt success or user-not-found
+          A->>D: mark SUCCEEDED and completed_at, clear firebase_uid
+        else transient failure
+          A->>D: reschedule with capped backoff and jitter
+        else attempts exhausted
+          A->>D: mark DEAD_LETTER
+        end
+      else PAYMENT_RECONCILE
+        A->>D: load attempt and order
+        alt dispatched_at is null
+          alt past grace period
+            A->>D: stale-INITIATED cancel (guarded FAILED, order CANCELLED, restock because the undispatched attempt is a proven failure, U-16 resolved)
+            A->>D: bounded retries, then escalate
+          else
+            A->>D: reschedule (dispatch may still be in progress)
+          end
+        else
+          A->>A: inquire mock gateway
+          A->>D: guarded transition or reschedule
+        end
+      else REFUND_PROCESS
+        A->>D: load pending/unknown refund
+        A->>A: request idempotent mock refund
+        A->>D: guarded refund and order transition, or reschedule
+      end
+    end
+  else overloaded
+    A-->>S: 503 or 429 + Retry-After
+  end
+  Note over S,A: cron-job.org is only a wake-up/dispatch trigger, it processes no jobs and retries non-2xx responses.
+  ADM->>D: Read trigger history and queue health
+  ADM->>A: Audited manual trigger or retry
+  A->>D: Record audit event, enqueue or requeue job

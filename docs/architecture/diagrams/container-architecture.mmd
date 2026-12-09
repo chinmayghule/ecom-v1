@@ -1,0 +1,69 @@
+flowchart LR
+  subgraph Web[Next.js web application]
+    SF[Storefront routes]
+    MW[Merchant workspace]
+    AD[Admin console]
+    INBOX[Notifications / inbox surface]
+    ABP[Admin background processes]
+    FBC[Firebase client SDKs]
+    GC[Generated OpenAPI client]
+  end
+
+  subgraph Api[NestJS API]
+    G[Authn + local authorization guards]
+    ID[Identity and account contexts]
+    MS[Merchants and stores]
+    CAT[Catalogue and gallery]
+    INV[Inventory]
+    CART[Cart]
+    CHK[Checkout]
+    CPL[Checkout placement lease]
+    PAY[Payments and mock adapter]
+    ORD[Orders and fulfilment]
+    ADM[Administration]
+    NOT[Notification service]
+    JOB[Job processing service]
+    AUD[Audit]
+    OAS[OpenAPI assembler]
+  end
+
+  DB[(Neon PostgreSQL)]
+  FB[Firebase Authentication]
+  CRON[cron-job.org]
+
+  SF --> GC
+  MW --> GC
+  AD --> GC
+  AD --> ABP
+  SF --> INBOX
+  MW --> INBOX
+  AD --> INBOX
+  INBOX --> GC
+  ABP --> GC
+  FBC --> FB
+  GC --> G
+  G --> ID
+  G --> MS
+  G --> CAT
+  G --> CART
+  G --> CHK
+  G --> ORD
+  G --> ADM
+  ID --> DB
+  MS --> DB
+  CAT --> DB
+  INV --> DB
+  CART --> DB
+  CHK --> CPL
+  CHK --> PAY
+  CHK --> INV
+  CHK --> ORD
+  PAY --> DB
+  ORD --> DB
+  ADM --> DB
+  NOT --> DB
+  JOB --> DB
+  AUD --> DB
+  CRON -->|authenticated HTTPS POST, secret header| JOB
+  ID -->|verify / Admin SDK| FB
+  ADM -->|verify / Admin SDK| FB

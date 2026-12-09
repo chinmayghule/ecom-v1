@@ -1,11 +1,21 @@
 # Account Deletion and Merchant Closure
 
-This document is the operational contract for `DELETE /users/me`. It implements
-the owner's binding resolutions of 2026-11-17 recorded in `.planning/PROJECT.md`
-and `01-CONTEXT.md`: **staged closure** for merchant obligations and a
-**keyed-permanent-tombstone-local-first** identity lifecycle with fail-closed
-provider revocation. No legal retention period or new lifecycle state was
-supplied, so none is implemented here.
+> **Historical Phase 1 contract (Clerk).** This document records the Clerk-era
+> implementation as evidence; it is not the target contract. The confirmed target
+> is Firebase Authentication ([ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md))
+> with local-first deletion and a **temporary pending-deletion record**, not a
+> permanent HMAC tombstone ([ADR-004](../architecture/decisions/ADR-004-local-first-identity-deletion.md),
+> [ADR-012](../architecture/decisions/ADR-012-data-retention-account-closure.md)). Statements about
+> `clerk_subject`, a permanent keyed tombstone or Clerk provider revocation below
+> are historical and superseded.
+
+This document records the historical Phase 1 operational contract for
+`DELETE /users/me`. It implemented the owner's resolutions of 2026-11-17 recorded
+in `.planning/PROJECT.md` and `01-CONTEXT.md`: **staged closure** for merchant
+obligations and a **keyed-permanent-tombstone-local-first** identity lifecycle
+with fail-closed provider revocation. The permanent-tombstone part was superseded
+on 2026-12-08 (U-18 resolved). No legal retention period or new lifecycle state
+was supplied, so none is implemented here.
 
 A deletion **request** is not necessarily a completed deletion. When outstanding
 obligations exist, the request accepts closure (stops new sales) but final
@@ -88,7 +98,12 @@ consistent:
 The order keeps an anonymized buyer reference: the stable local `id`, not an
 email or display name.
 
-## Tombstone
+## Tombstone (historical, superseded)
+
+> **Superseded 2026-12-08 (U-18 resolved).** The target retains no permanent HMAC
+> tombstone. A temporary `pending_identity_deletions` record and the provider UID
+> are kept only until Firebase deletion is confirmed, then the UID is cleared.
+> The following describes the historical Clerk-era mechanism as evidence.
 
 The tombstone is a **permanent, keyed pseudonymous deny marker**:
 
@@ -112,7 +127,11 @@ The tombstone is a **permanent, keyed pseudonymous deny marker**:
   access. Rotation therefore requires a key-version migration that re-hashes
   all existing tombstones; never rotate the secret in place.
 
-## Provider revocation
+## Provider revocation (historical)
+
+> **Historical.** This section describes Clerk provider revocation. The target
+> uses the Firebase Admin SDK and the durable `FIREBASE_DELETE_IDENTITY` job
+> ([ADR-004](../architecture/decisions/ADR-004-local-first-identity-deletion.md)).
 
 Provider-side account revocation uses the official Clerk backend SDK
 (`createClerkClient({ secretKey: CLERK_SECRET_KEY }).users.deleteUser`) against

@@ -22,7 +22,7 @@ Read `CODING_CONVENTIONS.md` at the repository root for engineering conventions.
 <!-- GSD:architecture-start source:ARCHITECTURE.md -->
 ## Architecture
 
-Architecture is not yet mapped. Follow existing patterns found in the codebase; consult `.planning/research/ARCHITECTURE.md` for any current research and verify it against implementation.
+Read `docs/architecture/README.md` for the owner-approved architecture baseline (Firebase Authentication, root identity with Customer/Merchant account contexts, per-store orders, durable PostgreSQL jobs, zero-spend Render/Neon/Vercel deployment) and the ADRs in `docs/architecture/decisions/`. `.planning/research/ARCHITECTURE.md` holds earlier research; verify it against the current baseline and the implementation.
 
 <!-- GSD:architecture-end -->
 

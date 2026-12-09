@@ -1,0 +1,24 @@
+sequenceDiagram
+  actor C as Customer
+  participant W as Web
+  participant A as API
+  participant D as PostgreSQL
+  participant P as Mock gateway
+
+  C->>W: Checkout (one Store)
+  W->>A: POST /api/v1/checkout (body: storeId, Idempotency-Key, expected_total_paise, identity from verified session)
+  A->>D: Acquire per-Customer checkout placement lease (reject if already held)
+  D-->>A: lease acquired
+  A->>D: T1: read this customer's persistent cart for the Store, create one independent order PENDING_PAYMENT with items, attempt INITIATED, idempotency row, conditional stock decrement, enqueue job
+  D-->>A: commit
+  A->>D: Release placement lease
+  D-->>A: released
+  A->>D: Dispatch marker: attempt PENDING, dispatched_at=now() (guarded INITIATED -> PENDING)
+  D-->>A: commit
+  A->>P: Charge(attempt, idempotency key)
+  P-->>A: SUCCEEDED
+  A->>D: T2: attempt PENDING -> SUCCEEDED, order PAID, audit event, job succeeded
+  D-->>A: commit
+  A-->>W: 201 order PAID
+  W-->>C: Confirmation
+  Note over A,D: The placement lease is held only around T1 and is released after it commits. It is not held across the gateway call or while payment is pending.

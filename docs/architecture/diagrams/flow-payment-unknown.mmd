@@ -1,0 +1,32 @@
+sequenceDiagram
+  actor C as Customer
+  participant W as Web
+  participant A as API
+  participant D as PostgreSQL
+  participant P as Mock gateway
+  participant S as cron-job.org
+
+  C->>W: Checkout
+  W->>A: POST /api/v1/checkout (body: storeId, Idempotency-Key)
+  A->>D: Acquire per-Customer checkout placement lease
+  A->>D: T1: order PENDING_PAYMENT, attempt INITIATED, stock held, enqueue job
+  D-->>A: commit
+  A->>D: Release placement lease
+  A->>D: Dispatch marker: attempt PENDING, dispatched_at=now()
+  A->>P: Charge(attempt, idempotency key)
+  P--xA: timeout or lost response (may have succeeded)
+  A->>D: T2: attempt PENDING -> UNKNOWN, order stays PENDING_PAYMENT, enqueue reconcile job
+  A-->>W: 202 payment outcome unknown
+  Note over A,D: The placement lease was already released after T1. The stock hold is independent and remains held - no restock on uncertainty.
+  S->>A: HTTPS POST /internal/jobs/run (secret header)
+  A-->>S: 202 accepted (dispatch acknowledged, not job success)
+  A->>D: Claim due reconcile job
+  A->>P: Inquire(idempotency key)
+  alt inquiry confirms success
+    A->>D: attempt UNKNOWN -> SUCCEEDED, order PAID
+  else inquiry confirms failure
+    A->>D: attempt UNKNOWN -> FAILED, order PAYMENT_FAILED, restock in same guarded transaction
+  else inquiry inconclusive
+    A->>D: stay UNKNOWN, reschedule with capped backoff
+  end
+  Note over A,S: Reconciliation is best effort (request-triggered and/or scheduled). Inquiry is capped at six attempts or 24 h, then evidence-backed manual review. A timeout never becomes FAILED.

@@ -1,0 +1,98 @@
+erDiagram
+  IDENTITY ||--o{ CUSTOMER_ACCOUNT : "may own"
+  IDENTITY ||--o{ MERCHANT_ACCOUNT : "may own"
+  CUSTOMER_ACCOUNT ||--o{ ADDRESS : "saves"
+  MERCHANT_ACCOUNT ||--o{ STORE : owns
+  STORE ||--o{ PRODUCT : sells
+  CATEGORY ||--o{ PRODUCT : classifies
+  CATEGORY ||--o{ GALLERY_ASSET : classifies
+  PRODUCT ||--|| INVENTORY : has
+  PRODUCT ||--o{ PRODUCT_IMAGE : "shows (max 8)"
+  GALLERY_ASSET ||--o{ PRODUCT_IMAGE : supplies
+  GALLERY_ASSET ||--o{ AUDIT_EVENT : "deletion recorded by"
+  CUSTOMER_ACCOUNT ||--o{ CART : "owns per Store"
+  STORE ||--o{ CART : scopes
+  CART ||--o{ CART_ITEM : contains
+  PRODUCT ||--o{ CART_ITEM : referenced_by
+  CUSTOMER_ACCOUNT ||--o{ ORDER : places
+  STORE ||--o{ ORDER : receives
+  ORDER ||--o{ ORDER_ITEM : contains
+  ORDER ||--o{ PAYMENT_ATTEMPT : paid_by
+  PAYMENT_ATTEMPT ||--o{ PAYMENT_EVENT : records
+  ORDER ||--o{ REFUND : refunded_by
+  PAYMENT_ATTEMPT ||--o{ REFUND : refunds
+  ORDER ||--o{ IDEMPOTENCY_KEY : guarded_by
+  CUSTOMER_ACCOUNT ||--o| CHECKOUT_PLACEMENT_LEASE : "holds at most one"
+  CUSTOMER_ACCOUNT ||--o{ CHECKOUT_OPERATION : initiates
+  CHECKOUT_OPERATION ||--o| CHECKOUT_PLACEMENT_LEASE : acquires
+  CHECKOUT_OPERATION |o--o| ORDER : "may create"
+  JOBS }o--o| IDENTITY : "may target"
+  JOBS }o--o| PAYMENT_ATTEMPT : "may target"
+  JOBS }o--o| ORDER : "may target"
+  NOTIFICATION }o..o| CUSTOMER_ACCOUNT : "notifies (polymorphic, no FK)"
+  NOTIFICATION }o..o| MERCHANT_ACCOUNT : "notifies (polymorphic, no FK)"
+  NOTIFICATION }o..o| ADMIN_ACCOUNT : "notifies (polymorphic, no FK)"
+  CART {
+    uuid id PK
+    uuid customer_account_id FK "unique with store_id"
+    uuid store_id FK "unique with customer_account_id"
+  }
+  GALLERY_ASSET {
+    uuid id PK
+    text alt_text
+    text source
+    text creator
+    text licence
+    text attribution
+  }
+  PRODUCT_IMAGE {
+    uuid product_id FK
+    uuid gallery_asset_id FK "nullable; ON DELETE SET NULL"
+    int position
+    text image_url_snapshot "proposed"
+    text alt_text_snapshot "proposed"
+  }
+  ADMIN_ACCOUNT {
+    uuid id PK
+    text firebase_uid UK
+    text email
+    text status
+  }
+  NOTIFICATION {
+    uuid id PK
+    text recipient_kind
+    uuid recipient_id
+    text type
+    text title
+    text body
+    text resource_type
+    uuid resource_id
+    text link_path
+    text dedupe_key UK "unique with recipient_kind + recipient_id"
+    timestamptz read_at "nullable"
+    timestamptz created_at
+  }
+  CHECKOUT_PLACEMENT_LEASE {
+    uuid customer_account_id PK
+    uuid lease_id
+    uuid operation_id FK
+    timestamptz acquired_at
+    timestamptz expires_at
+  }
+  CHECKOUT_OPERATION {
+    uuid operation_id PK
+    uuid customer_account_id FK
+    text idempotency_key UK
+    text state
+    uuid order_id FK "nullable"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  AUDIT_EVENT {
+    uuid id PK
+    text actor
+    text action
+    text resource_type
+    uuid resource_id
+    timestamptz created_at
+  }

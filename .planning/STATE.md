@@ -2,35 +2,37 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: verifying
-stopped_at: Completed 01-09-PLAN.md
-last_updated: "2026-11-17T08:30:47.789Z"
-last_activity: 2026-11-17
+status: executing
+stopped_at: Phase 1 complete; Phase 01.1 abandoned by owner decision; next work is Phase 1.2 (Baseline Reconciliation & Firebase Migration) planning
+last_updated: "2026-12-09T00:00:00.000Z"
+last_activity: 2026-12-09 -- GSD reconciliation: inserted Phase 1.2 (Baseline Reconciliation & Firebase Migration) and Phase 3.1 (in-app notifications); next work is Phase 1.2 planning
 progress:
-  total_phases: 8
+  total_phases: 10
   completed_phases: 1
   total_plans: 9
   completed_plans: 9
-  percent: 100
+  percent: 10
 ---
 
 # Project State
 
+> **Identity note (2026-12-08, updated 2026-12-09):** The confirmed target identity provider is Firebase Authentication, not Clerk. Clerk references below are historical Phase 1 records; the identity subsystem is migrated by **Phase 1.2**. Superseded decisions are marked rather than deleted. See `docs/architecture/README.md` and `docs/architecture/unresolved-decisions.md`.
+
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-16)
+See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** A customer can buy a merchant's product through a safe, backend-enforced checkout (authoritative totals, validated inventory, deterministic mock payment with honest unknown-outcome handling), and the order is correctly visible and actionable to the right merchant — with ownership and authorization enforced server-side throughout.
-**Current focus:** Phase 1 — platform-foundation-identity
+**Current focus:** Phase 1.2 planning — Baseline Reconciliation & Firebase Migration
 
 ## Current Position
 
-Phase: 1 (platform-foundation-identity) — EXECUTING
-Plan: 9 of 9
-Status: Phase complete — ready for verification
-Last activity: 2026-11-17
+Phase: Phase 1 complete; next active phase is Phase 1.2 (Baseline Reconciliation & Firebase Migration); Phase 01.1 abandoned by owner decision (historical only)
+Plan: Phase 1 — 9 of 9 complete; Phase 1.2 plans not yet created
+Status: Phase 1.2 not planned
+Last activity: 2026-12-09 -- GSD reconciliation: Phase 1.2 and Phase 3.1 inserted; next work is Phase 1.2 planning
 
-Progress: [██████████] 100%
+Progress: [█░░░░░░░░░] 10%
 
 ## Performance Metrics
 
@@ -59,13 +61,21 @@ Progress: [██████████] 100%
 
 ## Accumulated Context
 
+### Roadmap Evolution
+
+- Phase 01.1 inserted after Phase 1: Account lifecycle: durable provider revocation and truthful closure states (URGENT) — ABANDONED by owner decision 2026-12-06; excluded from active execution; its planning files are retained on disk as historical records only
+- Phase 1.2 inserted after Phase 1 (before Phase 2), 2026-12-09: **Baseline Reconciliation & Firebase Migration** — Gate 0 merges the docs baseline; Workstream A audits `apps/api`/`apps/web` conformity (identity/admin fixes only); Workstream B migrates the Phase 1 Clerk identity subsystem to Firebase (AUTH-01..06); Phase 1 Clerk delivery stays historical
+- Phase 3.1 inserted after Phase 3 (before Phase 4 contract freeze), 2026-12-09: **In-App Notifications (Backend)** — NOTIF-01..03 and NOTIF-05; NOTIF-04 inbox presentation is Phase 5 (customer) and Phase 6 (merchant/admin)
+
 ### Decisions
 
 Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
+- **Superseded 2026-12-08 (Firebase baseline):** the 2026-11-17 Phase 1 `staged-closure` and `keyed-permanent-tombstone-local-first` resolutions below, and the Phase 1 Clerk/HMAC-tombstone design lines, are historical. Current identity has **no permanent HMAC tombstone**, only a temporary pending-deletion record, with context-level closure (ADR-001, ADR-004, ADR-012). The lines are kept for traceability, not as current policy.
+- **Resolved 2026-12-09:** store-closure verification (U-19: exact Store name + consequence checkboxes + recent Firebase re-authentication, server-validated and audited, no email OTP); background-jobs organisation (U-20: one Jobs module, handlers in domain modules, no separate worker); notification retention (30-day default, admin-configurable 1–365, persisted/audited, purge on `created_at`); single-admin bootstrap/recovery runbook (no second-admin assumption).
 - [Owner workflow preference, 2026-11-17]: Do **not** create/run per-phase UAT during Stage 1 implementation. Generate the UAT file for each phase only after implementation of all Stage 1 phases is complete; the owner will then test them all in one dedicated session. A verify-work invocation before that trigger should be stopped, not executed. Existing `01-HUMAN-UAT.md` stays as the human-only record and is not resumed in the meantime.
-- Roadmap: mandated subsystem sequencing (backend → frontend → integration → deployment), 8 phases; OpenAPI contract freeze at end of Phase 4 is the backend→frontend handoff gate
+- Roadmap: mandated subsystem sequencing (backend → frontend → integration → deployment), originally 8 phases; Phase 1.2 and Phase 3.1 were inserted on 2026-12-09; OpenAPI contract freeze at end of Phase 4 is the backend→frontend handoff gate
 - Roadmap: user-journey requirements map to the phase delivering the majority of their substance (backend rules → backend phase; presentation → frontend phase); backend criteria verify via API/integration harness
 - Roadmap: each backend phase delivers its own tests (unit/integration/API); browser E2E journeys are Phase 7's concern
 - [Phase 01]: pnpm pinned to exactly pnpm@11.5.2 via Corepack 0.36.0; STACK.md 'pnpm 12' discrepancy recorded, not silently resolved — Verified in-environment 2026-11-16/17; a different pnpm major is an owner escalation, never an execution-time change (T-01-04).
@@ -99,25 +109,25 @@ None yet.
 
 ### Blockers/Concerns
 
-- **Backend host + card-on-file (owner escalation, surface now — do not defer to Phase 8):** Cloud Run free tier (research recommendation) requires a card on file — conflicts with zero-spend. Fallbacks documented: Railway trial + Docker Compose reference. Keep DEPLOYMENT.md provider-agnostic until decided.
-- **Owner product decisions to record during planning:** email notifications (recommend log-sink notifier or explicit deferral), refund semantics for cancel-after-payment (recommend CANCELLED + mock refund on attempt ledger — reflected in Phase 3 criteria), reviews/ratings deferral (already recorded in REQUIREMENTS.md Out of Scope).
+- **Backend host + card-on-file (RESOLVED 2026-12-08):** Render Free is the owner-approved backend host with Neon PostgreSQL and cron-job.org as the wake-up scheduler (ADR-013). The earlier Cloud Run/card-on-file escalation is closed; do not re-escalate.
+- **Owner product decisions (RESOLVED):** in-app notifications are Stage 1 (NOTIF-01..05); email notifications remain v2 (NOTF-01..03); refund semantics for cancel-after-payment are reflected in Phase 3 criteria (ADR-010/019); reviews/ratings deferral is recorded in REQUIREMENTS.md Out of Scope.
+- **Clerk×NestJS (SUPERSEDED 2026-12-08):** the Phase 1 thin guard around the official `@clerk/backend` verifier is historical; Phase 1.2 migrates token verification to the Firebase Admin SDK (ADR-001).
 - **Version pins (from research):** Prisma exactly 7.10.1 and TypeScript 6.x selected; future client generator is `@hey-api/openapi-ts` exactly 0.99.0 (installed/generated in Phase 4, not Phase 1).
 - **Package manager pin (verified 2026-11-16 in this environment):** `packageManager` = `pnpm@11.5.2`, provisioned by Corepack 0.36.0. `research/STACK.md` says "pnpm 12 workspaces" but PROJECT.md locks only "pnpm workspaces + Corepack `packageManager`" (no version), so the verified 11.5.2 pin is recorded in `DEPENDENCIES.md`; switching pnpm majors is an owner change and must be escalated, not adopted at execution time.
-- **Clerk×NestJS:** no official NestJS SDK; Phase 1 selects a thin custom guard around the official `@clerk/backend` verifier, with signed claims, authorized parties, and bearer transport.
-- **Research flags:** Phase 1 research is complete in `01-RESEARCH.md`; Phase 3 still needs focused commerce-correctness research.
-- **Research open questions are accounted for, not resolved:** all 8 items in `01-RESEARCH.md` § Open Questions are annotated — 4 resolved by a named plan (01-04, 01-06, 01-07) and 4 escalated to the blocking owner gate in Plan 01-03; the section stays open until the owner answers.
-- **Phase 1 validation contract:** `.planning/phases/01-platform-foundation-identity/01-VALIDATION.md` now records the test framework, sampling rate, per-task verify map, Wave 0 gaps, and the manual-only checks (live Clerk configuration + browser journeys owned by Phase 5).
-- Phase 1 execution gates: Plan 01-01 requires an owner verdict (blocking `checkpoint:decision`) on the SUS Vitest package before any install; Plan 01-03 requires owner decisions on merchant-obligation deletion, tombstone/privacy retention, and Clerk session revocation.
+- **Research flags:** Phase 1 research is complete in `01-RESEARCH.md`; Phase 3 still needs focused commerce-correctness research; Phase 1.2 should re-verify Firebase Admin SDK + Firebase web client integration and Prisma migration details.
+- **Research open questions (historical):** the 8 items in `01-RESEARCH.md` § Open Questions were annotated and then superseded by the owner resolutions of 2026-12-08; treat the section as history.
+- **Phase 1 validation contract (historical):** `.planning/phases/01-platform-foundation-identity/01-VALIDATION.md` records the test framework, sampling rate, per-task verify map, Wave 0 gaps, and manual-only checks from Phase 1.
+- **Phase 1 execution gates (historical):** the Plan 01-01 Vitest verdict and the Plan 01-03 owner decisions were resolved; Phase 1 completed 2026-11-17.
 
 ## Deferred Items
 
 | Category | Item | Status | Deferred At |
 |----------|------|--------|-------------|
 | Milestone | Stage 2 (Hardened Monolith) — load testing/hardening | Separate follow-on milestone | 2026-11-16 |
-| v2 | Notifications (NOTF-01..03), fuzzy search (DISC-01), guest checkout (DISC-02) | Tracked in REQUIREMENTS.md v2 section | 2026-11-16 |
+| v2 | Email/push notification delivery and preferences (NOTF-01..03), fuzzy search (DISC-01), guest checkout (DISC-02) | Tracked in REQUIREMENTS.md v2 section; in-app notifications (NOTIF-01..05) are Stage 1, not deferred | 2026-11-16 |
 
 ## Session Continuity
 
-Last session: 2026-11-17T08:30:47.765Z
-Stopped at: Completed 01-09-PLAN.md
-Resume file: None
+Last session: 2026-12-09T00:00:00.000Z
+Stopped at: GSD reconciliation complete; next work is Phase 1.2 (Baseline Reconciliation & Firebase Migration) planning
+Resume file: none — begin Phase 1.2 planning from .planning/ROADMAP.md; do not resume the abandoned Phase 01.1

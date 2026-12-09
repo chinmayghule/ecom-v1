@@ -1,0 +1,14 @@
+stateDiagram-v2
+  [*] --> INITIATED : T1 creates the attempt (not dispatched)
+  INITIATED --> FAILED : proven pre-dispatch unavailability, or unpaid cancellation (restock in same tx)
+  INITIATED --> PENDING : dispatch marker committed (dispatched_at) before the gateway call
+  PENDING --> SUCCEEDED : success response
+  PENDING --> FAILED : known failure or proven non-delivery
+  PENDING --> UNKNOWN : timeout or lost response
+  UNKNOWN --> SUCCEEDED : inquiry confirms success
+  UNKNOWN --> FAILED : inquiry confirms failure
+  UNKNOWN --> UNKNOWN : inquiry inconclusive; backoff
+  SUCCEEDED --> [*]
+  FAILED --> [*]
+  note right of PENDING : No direct INITIATED -> SUCCEEDED. A result is applied only after the durable dispatch marker.
+  note right of FAILED : FAILED is terminal for the attempt. Its stock hold is released exactly once by the guarded failure transition; a later order cancellation never restocks it again.

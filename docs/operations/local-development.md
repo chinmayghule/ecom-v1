@@ -36,16 +36,21 @@ correctly once the gate has run that step.
 - `apps/api/.env.example` — the committed template of **non-secret** local
   placeholders (never real credentials).
 - `.env` / `.env.*` — gitignored local overrides. Create one only if you need to
-  change a local value; keep real Clerk keys out of git.
-- Compose injects non-secret defaults for `CLERK_SECRET_KEY`, `CLERK_JWT_KEY`,
-  `CLERK_WEB_ORIGIN`, `CLERK_ISSUER`, `CLERK_AUDIENCE`, `ADMIN_EMAILS` and
-  `TOMBSTONE_SECRET`. All are local placeholders. Real Clerk credentials are
-  only needed for the manual live instance check and the Phase 5 browser
-  journeys, never for the test suite. `CLERK_ISSUER` and `CLERK_AUDIENCE` pin
-  the token `iss`/`aud` claims; point them at the live instance's values when
-  moving beyond local placeholders.
+  change a local value; keep real provider keys out of git.
 
-Required env names are validated at boot by `apps/api/src/common/config/env.validation.ts`.
+**Clerk variables are historical, not target instructions.** The current Phase 1
+implementation used `CLERK_SECRET_KEY`, `CLERK_JWT_KEY`, `CLERK_WEB_ORIGIN`,
+`CLERK_ISSUER`, `CLERK_AUDIENCE`, `ADMIN_EMAILS` and `TOMBSTONE_SECRET` (all local
+placeholders in Compose). They remain only for running the historical Phase 1
+code; they are superseded by the Firebase Authentication decision
+([ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md)) and are
+not target configuration. The target provider configuration names are recorded
+in [`operations-cost.md`](../architecture/operations-cost.md) §6
+(`FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT`, `NEXT_PUBLIC_FIREBASE_*`).
+Exact emulator configuration is a Phase 1.2 planning detail. Local development and Compose use the **Firebase Authentication emulator** (owner, 2026-12-09) rather than a live Firebase project; the API and web client are pointed at the emulator host through their Firebase environment configuration.
+
+Required env names are validated at boot by `apps/api/src/common/config/env.validation.ts`
+for the current Phase 1 code; the Firebase target will replace that validation.
 
 ## Database and test commands
 
@@ -128,5 +133,7 @@ populated database.
 - **Readiness 503** — check the PostgreSQL container is healthy; readiness
   reflects real dependency state and intentionally fails closed.
 
-The live Clerk dashboard check and the browser sign-up/sign-in/sign-out journeys
-are **not** local CLI checks; see `docs/verification/phase-01-verification.md`.
+The historical live Clerk dashboard check and the browser
+sign-up/sign-in/sign-out journeys are **not** local CLI checks; see
+`docs/verification/phase-01-verification.md`. The target Firebase project
+configuration check is a manual owner action.

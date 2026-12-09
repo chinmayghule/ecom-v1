@@ -1,14 +1,22 @@
-# Clerk Integration Contract (Phase 1)
+# Clerk Integration Contract (Phase 1, historical)
 
-Clerk owns credentials, sign-up, verification, persistent sessions and browser
-sign-out. The NestJS API owns every application capability and ownership
-decision, derived only from local database state. There is no application
-password, JWT issuer, refresh-token system or webhook endpoint.
+> **Historical (superseded).** This is the Phase 1 Clerk configuration contract,
+> kept as evidence. The confirmed target identity provider is Firebase
+> Authentication ([ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md)):
+> ordinary users email/password, administrators passwordless email-link. Do not
+> configure or verify Clerk for the target. Target configuration names are listed
+> in [`../architecture/operations-cost.md`](../architecture/operations-cost.md) §6.
 
-This document is the human configuration contract for the live Clerk instance.
-Phase 1 proves the API/token contract and this documented configuration; it does
-**not** browser-verify sign-up, sign-in, session persistence or sign-out. Those
-are Phase 5's UI deliverable (see `Phase 5 handoff`).
+Clerk owned credentials, sign-up, verification, persistent sessions and browser
+sign-out in Phase 1. The NestJS API owns every application capability and
+ownership decision, derived only from local database state. There is no
+application password, JWT issuer, refresh-token system or webhook endpoint.
+
+This document recorded the human configuration contract for the Phase 1 Clerk
+instance. Phase 1 proved the API/token contract and this documented
+configuration; it did **not** browser-verify sign-up, sign-in, session
+persistence or sign-out. Those were Phase 5's UI deliverable (see `Phase 5
+handoff`), and the target UI is Firebase, not Clerk.
 
 ## Sign-up requirements
 
@@ -20,7 +28,8 @@ are Phase 5's UI deliverable (see `Phase 5 handoff`).
   key; the immutable Clerk subject (`sub`) is the unique external key.
 - The sign-up UI itself is Clerk-hosted/configured in Phase 1; no application
   credential endpoint is implemented.
-- Required environment: `CLERK_JWT_KEY` (instance JWT public key, used by the
+- Phase 1 required environment (historical, not part of the target):
+  `CLERK_JWT_KEY` (instance JWT public key, used by the
   networkless verifier), `CLERK_WEB_ORIGIN` (approved web origin(s)),
   `CLERK_ISSUER` (expected `iss` claim, an http(s) URL) and `CLERK_AUDIENCE`
   (expected `aud` claim, the instance identifier). Values are supplied through
@@ -47,13 +56,14 @@ are Phase 5's UI deliverable (see `Phase 5 handoff`).
 - Browser sign-out ends the **browser-held** Clerk session: the UI clears its
   token and subsequent API calls from that browser have no bearer token and
   receive 401. There is no application session to delete.
-- Copied-token and provider-revocation guarantees follow the owner resolution
+- Copied-token and provider-revocation guarantees followed the owner resolution
   in Plan 03 (`keyed-permanent-tombstone-local-first`, recorded in
-  `.planning/PROJECT.md` and `01-CONTEXT.md`): a permanent keyed HMAC tombstone
-  is written locally in the same transaction as anonymization and is
-  authoritative; Clerk provider revocation is attempted with retry and **fails
-  closed** — a failed provider call never restores local access. No legal
-  retention duration or extra token policy is invented here.
+  `.planning/PROJECT.md` and `01-CONTEXT.md`; **superseded 2026-12-08 by U-18**,
+  which selected a temporary pending-deletion record with no permanent tombstone):
+  a permanent keyed HMAC tombstone was written locally in the same transaction as
+  anonymization and was authoritative; Clerk provider revocation was attempted
+  with retry and **failed closed** — a failed provider call never restored local
+  access. No legal retention duration or extra token policy is invented here.
 - Browser-level sign-out is not exercised in Phase 1; it is a Phase 5 check.
 
 ## Signed claims
@@ -105,20 +115,23 @@ as an incomplete profile.
 - Application capabilities are application-owned and stored locally. Clerk
   metadata or role claims are never used for application authorization.
 
-## Phase 5 handoff
+## Phase 5 handoff (historical)
 
-- Phase 5 wires the Clerk UI and consumes the API's bearer contract. The browser
-  journey (sign-up with required display name, email verification, sign-in,
-  session persistence across browser sessions, sign-out and subsequent 401) is
-  verified there, not in Phase 1.
-- Phase 1 delivers the backend/token contract, the API integration tests and
-  this configuration document. Browser-level verification is explicitly out of
+- Phase 5 wires the **Firebase Authentication UI** for the target: ordinary users
+  sign up/sign in with email/password and the required display name;
+  administrators use passwordless email-link sign-in on the admin console; plus
+  session persistence across browser sessions and sign-out. The Clerk UI was
+  never wired and is not the target.
+- Phase 1 delivered the backend/token contract, the API integration tests and
+  this configuration document. Browser-level verification was explicitly out of
   Phase 1 scope.
 
-## Live Clerk verification procedure
+## Live Clerk verification procedure (historical; do not run for the target)
 
-This is a repeatable **manual configuration check** for the owner; it is never
-recorded as an automated pass and no repository CLI can assert dashboard state.
+This was a repeatable **manual configuration check** for the Phase 1 owner; it
+was never recorded as an automated pass and no repository CLI can assert
+dashboard state. It is kept as evidence only. The target Firebase configuration
+check is a separate manual owner action.
 
 1. In the Clerk dashboard, confirm sign-up requires email plus one custom
    display-name field and that email verification is enabled.
