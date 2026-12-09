@@ -35,7 +35,9 @@ export type AccountDeletionCode =
  */
 export interface AccountDeletionResult {
   readonly code: AccountDeletionCode;
-  readonly lifecycleStatus: UserLifecycleStatus;
+  // Interim widened to string in Plan 01.2-02 (CLOSURE_ACCEPTED leaves the
+  // Prisma enum in 0002); Plan 05 rewrites deletion outcomes.
+  readonly lifecycleStatus: string;
 }
 
 /** Provider revocation result recorded against the tombstone. */
@@ -68,5 +70,5 @@ export interface ProviderRevocation {
 
 /** Config slice this module owns. */
 export interface AccountLifecycleConfig {
-  readonly tombstoneSecret: string;
+  readonly tombstoneSecret?: string;
 }

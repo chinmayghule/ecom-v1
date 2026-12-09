@@ -17,18 +17,14 @@ import { PrismaService } from './prisma.service';
 const VALID_ENV: NodeJS.ProcessEnv = {
   DATABASE_URL: 'postgresql://runtime-user@db.internal:5432/runtime_db',
   DIRECT_URL: 'postgresql://migration-user@db.internal:5432/migration_db',
-  CLERK_SECRET_KEY: 'sk_test_runtime_only',
-  CLERK_JWT_KEY: 'jwt_test_key',
-  CLERK_WEB_ORIGIN: 'http://localhost:3000',
-  CLERK_ISSUER: 'https://clerk.example.test',
-  CLERK_AUDIENCE: 'clerk.example.test',
-  ADMIN_EMAILS: 'Owner@Example.test, second@example.test ',
-  TOMBSTONE_SECRET: 'tombstone-hmac-test-secret',
+  FIREBASE_PROJECT_ID: 'demo-ecom-test',
+  CORS_ORIGINS: 'http://localhost:3000',
+  BOOTSTRAP_ADMIN_EMAIL: 'Owner@Example.test',
 };
 
 function valueFree(message: string): boolean {
-  return !message.includes('runtime-user') && !message.includes('sk_test_runtime_only') &&
-    !message.includes('tombstone-hmac-test-secret') && !message.includes('db.internal');
+  return !message.includes('runtime-user') && 
+    !message.includes('db.internal');
 }
 
 // Captured at module load, before any test replaces process.env with a minimal
@@ -86,11 +82,13 @@ beforeAll(async () => {
     '-c', 'CREATE DATABASE ecom_prisma_test;',
   ]);
   databaseUrl = `postgresql://postgres@127.0.0.1:${port}/ecom_prisma_test`;
-  run('psql', [
-    '--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1',
-    '-f', resolve(__dirname, '../../../prisma/migrations/0001_identity_foundation/migration.sql'),
-    databaseUrl,
-  ]);
+  for (const migrationName of ['0001_identity_foundation', '0002_firebase_identity']) {
+    run('psql', [
+      '--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1',
+      '-f', resolve(__dirname, `../../../prisma/migrations/${migrationName}/migration.sql`),
+      databaseUrl,
+    ]);
+  }
   cleanupDb = () => {
     try {
       run('pg_ctl', ['-D', dataDir, '-m', 'fast', '-w', 'stop']);
@@ -133,23 +131,26 @@ describe('typed environment validation', () => {
     }
   });
 
-  it('fails safely when a required secret is blank, weak or a URL is malformed', () => {
-    expect(() => validateEnv({ ...VALID_ENV, TOMBSTONE_SECRET: '' })).toThrow(ConfigurationError);
-    expect(() => validateEnv({ ...VALID_ENV, TOMBSTONE_SECRET: 'short' })).toThrow(
-      ConfigurationError,
-    );
-    expect(() => validateEnv({ ...VALID_ENV, TOMBSTONE_SECRET: 'changeme' })).toThrow(
-      ConfigurationError,
-    );
+  it('fails safely when a required value is blank, malformed, or the emulator is used in production', () => {
+    expect(() => validateEnv({ ...VALID_ENV, FIREBASE_PROJECT_ID: '' })).toThrow(ConfigurationError);
     expect(() => validateEnv({ ...VALID_ENV, DATABASE_URL: 'not-a-url' })).toThrow(ConfigurationError);
+    expect(() =>
+      validateEnv({
+        ...VALID_ENV,
+        NODE_ENV: 'production',
+        FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
+      }),
+    ).toThrow(ConfigurationError);
   });
 
-  it('returns a typed config with distinct direct/runtime URLs and normalized admin emails', () => {
+  it('returns a typed config with distinct direct/runtime URLs and Firebase/CORS values', () => {
     const config = validateEnv(VALID_ENV);
     expect(config.databaseUrl).toBe(VALID_ENV['DATABASE_URL']);
     expect(config.directUrl).toBe(VALID_ENV['DIRECT_URL']);
     expect(config.databaseUrl).not.toBe(config.directUrl);
-    expect(config.adminEmails).toEqual(['owner@example.test', 'second@example.test']);
+    expect(config.corsOrigins).toEqual(['http://localhost:3000']);
+    expect(config.bootstrapAdminEmail).toBe('owner@example.test');
+    expect(config.firebaseProjectId).toBe('demo-ecom-test');
     expect(config.databasePoolMax).toBe(DATABASE_POOL_MAX);
     expect(config.databaseAcquireTimeoutMs).toBe(DATABASE_ACQUIRE_TIMEOUT_MS);
     expect(config.databaseIdleTimeoutMs).toBe(DATABASE_IDLE_TIMEOUT_MS);

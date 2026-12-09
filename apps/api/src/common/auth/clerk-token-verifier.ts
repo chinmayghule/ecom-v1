@@ -1,6 +1,5 @@
 import { verifyToken } from '@clerk/backend';
 import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
-import { validateEnv } from '../config/env.validation';
 import {
   parseWebOrigins,
   type ClerkTokenVerifier,
@@ -39,15 +38,13 @@ export class ClerkTokenVerifierService implements ClerkTokenVerifier {
   private readonly audience: string;
 
   constructor() {
-    const config = validateEnv();
-    this.jwtKey = config.clerkJwtKey;
-    this.authorizedParties = parseWebOrigins(config.clerkWebOrigin);
-    // Non-empty, validated pins from the typed config. The Clerk SDK treats
-    // absent issuer/audience as no-op checks, so always pass these (IN-02).
-    this.issuer = config.clerkIssuer;
-    this.audience = config.clerkAudience;
-    // Defence in depth: never hand an empty allowlist to verifyToken(), which
-    // would skip the authorized-party (azp) check entirely (CR-01).
+    // Interim (Plan 01.2-02): typed config no longer carries Clerk values;
+    // this legacy verifier is removed in Plans 03/06. Read process env
+    // directly so its spec still exercises the real verifyToken path.
+    this.jwtKey = process.env['CLERK_JWT_KEY'] ?? '';
+    this.authorizedParties = parseWebOrigins(process.env['CLERK_WEB_ORIGIN'] ?? '');
+    this.issuer = process.env['CLERK_ISSUER'] ?? '';
+    this.audience = process.env['CLERK_AUDIENCE'] ?? '';
     if (this.authorizedParties.length === 0) {
       throw new Error('CLERK_WEB_ORIGIN must contain at least one origin');
     }

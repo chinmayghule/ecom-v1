@@ -19,6 +19,7 @@ import { RequireCapability } from './require-capability.decorator';
 const CUSTOMER: AuthenticatedUser = Object.freeze({
   id: 'local-customer',
   clerkUserId: 'sub-customer',
+  firebaseUid: 'sub-customer',
   email: 'customer@example.test',
   displayName: 'Customer',
   capabilities: Object.freeze(['CUSTOMER'] as const),
@@ -27,6 +28,7 @@ const CUSTOMER: AuthenticatedUser = Object.freeze({
 const ADMIN: AuthenticatedUser = Object.freeze({
   id: 'local-admin',
   clerkUserId: 'sub-admin',
+  firebaseUid: 'sub-admin',
   email: 'admin@example.test',
   displayName: 'Admin',
   capabilities: Object.freeze(['CUSTOMER', 'ADMIN'] as const),

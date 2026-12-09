@@ -5,10 +5,7 @@ import {
   type AuthenticatedUser,
   type IdentityResolver,
 } from '../common/auth/auth.types';
-import {
-  validateEnv,
-  type AppConfig,
-} from '../common/config/env.validation';
+import { validateEnv } from '../common/config/env.validation';
 import { isAdminOnFirstCreate } from './admin-bootstrap.policy';
 import { IdentityRepository, subjectDigestFor, type LocalUserRecord } from './identity.repository';
 import type {
@@ -17,8 +14,17 @@ import type {
   UserProfile,
 } from './identity.types';
 
-/** The config slice this module owns. */
-export type IdentityConfig = Pick<AppConfig, 'adminEmails' | 'tombstoneSecret'>;
+/** Interim config slice (Plan 01.2-02): Plan 03/05 remove adminEmails/tombstoneSecret. */
+export interface IdentityConfig {
+  readonly adminEmails?: readonly string[];
+  readonly tombstoneSecret?: string;
+  readonly bootstrapAdminEmail?: string;
+}
+
+function derivedDisplayName(email: string | null, uid: string): string {
+  const local = email?.split('@')[0]?.trim();
+  return local !== undefined && local.length > 0 ? local : uid;
+}
 
 const AUTHENTICATION_FAILED = 'Authentication is required.';
 
@@ -34,7 +40,9 @@ function toAuthenticatedUser(record: LocalUserRecord): AuthenticatedUser {
     .sort((a, b) => CAPABILITY_ORDER.indexOf(a) - CAPABILITY_ORDER.indexOf(b));
   return Object.freeze<AuthenticatedUser>({
     id: record.id,
-    clerkUserId: record.clerkSubject ?? '',
+    firebaseUid: record.firebaseUid ?? '',
+    clerkUserId: record.firebaseUid ?? '',
+    lifecycleStatus: record.lifecycleStatus,
     email: record.email,
     displayName: record.displayName,
     capabilities: Object.freeze(capabilities),
@@ -58,58 +66,76 @@ export class IdentityService implements IdentityResolver {
     private readonly repository: IdentityRepository,
     @Optional() config?: IdentityConfig,
   ) {
-    const resolved = config ?? validateEnv();
-    this.adminEmails = resolved.adminEmails;
-    this.tombstoneSecret = resolved.tombstoneSecret;
+    if (config !== undefined) {
+      this.adminEmails = config.adminEmails ?? [];
+      this.tombstoneSecret = config.tombstoneSecret ?? 'interim-unused-secret-plan02';
+    } else {
+      const resolved = validateEnv();
+      this.adminEmails =
+        resolved.bootstrapAdminEmail !== undefined ? [resolved.bootstrapAdminEmail] : [];
+      this.tombstoneSecret = 'interim-unused-secret-plan02';
+    }
   }
 
   async resolveVerifiedIdentity(input: ResolveVerifiedIdentityInput): Promise<ResolvedIdentity> {
     const { identity } = input;
+    // Interim normalization (Plan 01.2-02; Plan 03 makes this Firebase-only
+    // and read-only): legacy Clerk identities carry displayName, Firebase
+    // identities do not (displayName is app-collected at provisioning).
+    const isLegacy = 'clerkUserId' in identity;
+    const uid = isLegacy ? identity.clerkUserId : identity.firebaseUid;
+    const email = identity.email;
+    const emailVerified = identity.emailVerified;
+    const legacyDisplayName = isLegacy ? identity.displayName : undefined;
 
-    // A permanent keyed tombstone denies a deleted subject before any local
-    // profile is read or provisioned (owner resolution 2026-11-17).
-    const digest = subjectDigestFor(identity.clerkUserId, this.tombstoneSecret);
+    // Interim: tombstone table dropped in 0002; isTombstoned is a stub until
+    // Plan 05's pending-deletion denial replaces this check.
+    const digest = subjectDigestFor(uid, this.tombstoneSecret);
     if (await this.repository.isTombstoned(digest)) {
       throw new UnauthorizedException(AUTHENTICATION_FAILED);
     }
 
-    const existing = await this.repository.findByClerkSubject(identity.clerkUserId);
+    const existing = await this.repository.findByFirebaseUid(uid);
     if (existing !== undefined) {
-      // Staged closure (owner resolution) keeps CLOSURE_REQUESTED /
-      // CLOSURE_ACCEPTED merchants able to sign in for restricted completion
-      // and refund work. Only a finalized (ANONYMIZED) identity is denied
-      // locally; the keyed tombstone above denies deleted subjects first.
-      if (existing.lifecycleStatus === 'ANONYMIZED') {
+      if (
+        existing.lifecycleStatus === 'ANONYMIZED' ||
+        existing.lifecycleStatus === 'DELETION_PENDING'
+      ) {
         throw new UnauthorizedException(AUTHENTICATION_FAILED);
       }
-      await this.repository.refreshProfile(existing.id, identity.email, identity.displayName);
-      const refreshed = await this.repository.findByClerkSubject(identity.clerkUserId);
-      if (refreshed === undefined || refreshed.lifecycleStatus === 'ANONYMIZED') {
+      const refreshEmail = email ?? existing.email ?? '';
+      const refreshName =
+        legacyDisplayName ?? existing.displayName ?? derivedDisplayName(email, uid);
+      await this.repository.refreshProfile(existing.id, refreshEmail, refreshName);
+      const refreshed = await this.repository.findByFirebaseUid(uid);
+      if (
+        refreshed === undefined ||
+        refreshed.lifecycleStatus === 'ANONYMIZED' ||
+        refreshed.lifecycleStatus === 'DELETION_PENDING'
+      ) {
         throw new UnauthorizedException(AUTHENTICATION_FAILED);
       }
       return { user: toAuthenticatedUser(refreshed), created: false };
     }
 
-    const grantAdmin = isAdminOnFirstCreate(
-      identity.email,
-      identity.emailVerified,
-      this.adminEmails,
-    );
+    const grantAdmin = isAdminOnFirstCreate(email ?? '', emailVerified, this.adminEmails);
 
     let created: LocalUserRecord;
     try {
       created = await this.repository.createUser({
-        clerkSubject: identity.clerkUserId,
-        email: identity.email,
-        displayName: identity.displayName,
+        firebaseUid: uid,
+        email: email ?? '',
+        displayName: legacyDisplayName ?? derivedDisplayName(email, uid),
         grantAdmin,
       });
     } catch (error: unknown) {
       if (!isUniqueViolation(error)) throw error;
-      // Another concurrent first request won the insert race; read the one
-      // durable local user instead of failing closed on a benign conflict.
-      const raced = await this.repository.findByClerkSubject(identity.clerkUserId);
-      if (raced === undefined || raced.lifecycleStatus === 'ANONYMIZED') {
+      const raced = await this.repository.findByFirebaseUid(uid);
+      if (
+        raced === undefined ||
+        raced.lifecycleStatus === 'ANONYMIZED' ||
+        raced.lifecycleStatus === 'DELETION_PENDING'
+      ) {
         throw new UnauthorizedException(AUTHENTICATION_FAILED);
       }
       return { user: toAuthenticatedUser(raced), created: false };

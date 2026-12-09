@@ -9,6 +9,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { AuthenticatedUser } from '../common/auth/auth.types';
+import type { UserLifecycleStatus } from './account-lifecycle.types';
 import { CurrentUser } from '../common/auth/current-user.decorator';
 import { BEARER_SECURITY_SCHEME } from '../openapi';
 import {
@@ -79,7 +80,7 @@ export class IdentityController {
     }
     const body: AccountDeletionResultDto = {
       code: result.code,
-      lifecycleStatus: result.lifecycleStatus,
+      lifecycleStatus: result.lifecycleStatus as UserLifecycleStatus,
     };
     response.status(result.code === 'CLOSURE_ACCEPTED' ? 202 : 409).json(body);
   }

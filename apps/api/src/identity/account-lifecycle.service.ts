@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../common/auth/auth.types';
-import { validateEnv } from '../common/config/env.validation';
 import { subjectDigestFor } from './identity.repository';
 import { AccountLifecycleRepository } from './account-lifecycle.repository';
 import {
@@ -49,7 +48,9 @@ export class AccountLifecycleService {
     @Inject(PROVIDER_REVOCATION) private readonly revoker: ProviderRevocation,
     @Optional() config?: AccountLifecycleConfig,
   ) {
-    this.tombstoneSecret = (config ?? validateEnv()).tombstoneSecret;
+    // Interim (Plan 01.2-02): env secret removed in 0002; Plan 05 rewrites deletion.
+    this.tombstoneSecret =
+      config?.tombstoneSecret ?? process.env['TOMBSTONE_SECRET'] ?? 'interim-unused-secret-plan02';
   }
 
   async deleteAccount(user: AuthenticatedUser): Promise<AccountDeletionResult> {
@@ -58,7 +59,7 @@ export class AccountLifecycleService {
     // user, and finalization clears clerk_subject. The only reachable
     // already-finalized path is the concurrent-deletion conflict handled in
     // finalize() below, which returns the idempotent 204 result there.
-    if (user.clerkUserId.length === 0) {
+    if ((user.firebaseUid || user.clerkUserId || '').length === 0) {
       // No verified external subject to key a tombstone from: fail closed.
       throw new UnauthorizedException(AUTHENTICATION_FAILED);
     }
@@ -73,7 +74,7 @@ export class AccountLifecycleService {
       }
     }
 
-    const subjectDigest = subjectDigestFor(user.clerkUserId, this.tombstoneSecret);
+    const subjectDigest = subjectDigestFor(user.firebaseUid || user.clerkUserId || '', this.tombstoneSecret);
     const alreadyFinalized = await this.finalize(user.id, subjectDigest);
     if (alreadyFinalized) {
       // A concurrent request already committed the tombstone and recorded a
@@ -84,7 +85,7 @@ export class AccountLifecycleService {
 
     // Local commit is done and authoritative. Provider revocation follows and
     // is fail-closed: its failure cannot roll back or re-enable the account.
-    const provider = await this.revoker.revoke(user.id, user.clerkUserId, subjectDigest);
+    const provider = await this.revoker.revoke(user.id, user.firebaseUid || user.clerkUserId || '', subjectDigest);
     return provider.outcome === 'REVOKED'
       ? { code: 'ACCOUNT_ANONYMIZED', lifecycleStatus: 'ANONYMIZED' }
       : { code: 'PROVIDER_REVOCATION_FAILED', lifecycleStatus: 'ANONYMIZED' };
@@ -106,7 +107,11 @@ export class AccountLifecycleService {
       }
       // Skip a second provider call only when the winner's outcome is already
       // terminal success; otherwise this request still completes the revoke.
-      const tombstone = await this.repository.tombstoneFor(subjectDigest);
+      // Interim: real repository returns null (table dropped in 0002; Plan 05
+      // rewrites this path); mocked repositories may still report REVOKED.
+      const tombstone = (await this.repository.tombstoneFor(subjectDigest)) as unknown as {
+        providerRevocationOutcome?: string;
+      } | null;
       return tombstone?.providerRevocationOutcome === 'REVOKED';
     }
   }

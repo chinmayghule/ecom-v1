@@ -19,6 +19,7 @@ function makeUser(overrides: Partial<AuthenticatedUser> = {}): AuthenticatedUser
   return Object.freeze({
     id: 'user-1',
     clerkUserId: 'sub_alice',
+    firebaseUid: 'sub_alice',
     email: 'alice@example.test',
     displayName: 'Alice',
     capabilities: Object.freeze(['CUSTOMER', 'MERCHANT', 'ADMIN'] as const),
@@ -76,8 +77,8 @@ describe('AccountLifecycleService — owner-selected local lifecycle', () => {
       subjectDigest: string;
     };
     expect(input.userId).toBe(user.id);
-    expect(input.subjectDigest).toBe(subjectDigestFor(user.clerkUserId, SECRET));
-    expect(input.subjectDigest).not.toContain(user.clerkUserId);
+    expect(input.subjectDigest).toBe(subjectDigestFor(user.firebaseUid, SECRET));
+    expect(input.subjectDigest).not.toContain(user.firebaseUid);
     // The raw Clerk subject is never handed to the persistence boundary.
     expect(input).not.toHaveProperty('clerkSubject');
     expect(repo.acceptClosure).not.toHaveBeenCalled();
@@ -109,7 +110,7 @@ describe('AccountLifecycleService — owner-selected local lifecycle', () => {
 
   it('removes the admin capability only for the requesting user and never touches another user', async () => {
     const service = serviceWith(repo);
-    const otherUser = makeUser({ id: 'user-2', clerkUserId: 'sub_bob' });
+    const otherUser = makeUser({ id: 'user-2', clerkUserId: 'sub_bob', firebaseUid: 'sub_bob' });
 
     await service.deleteAccount(makeUser());
     await service.deleteAccount(otherUser);
@@ -201,7 +202,7 @@ describe('AccountLifecycleService — owner-selected local lifecycle', () => {
   it('rejects a subject with no local identity link', async () => {
     const service = serviceWith(repo);
     await expect(
-      service.deleteAccount(makeUser({ clerkUserId: '' })),
+      service.deleteAccount(makeUser({ clerkUserId: '', firebaseUid: '' })),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 });

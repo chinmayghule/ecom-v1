@@ -30,13 +30,14 @@ import { PrivateResourceFixtureModule } from '../test/fixtures/private-resource.
 const PROFILE_USER: AuthenticatedUser = Object.freeze({
   id: '11111111-1111-4111-8111-111111111111',
   clerkUserId: 'sub_SHOULD_NOT_BE_RETURNED',
+  firebaseUid: 'sub_SHOULD_NOT_BE_RETURNED',
   email: 'me@example.test',
   displayName: 'Me',
   capabilities: Object.freeze(['CUSTOMER', 'ADMIN'] as const),
 });
 
 const VERIFIED: VerifiedClerkIdentity = Object.freeze({
-  clerkUserId: PROFILE_USER.clerkUserId,
+  clerkUserId: PROFILE_USER.firebaseUid,
   email: PROFILE_USER.email ?? '',
   displayName: PROFILE_USER.displayName ?? '',
   emailVerified: true,
@@ -98,10 +99,10 @@ describe('identity API — current profile and OpenAPI baseline (e2e)', () => {
       .set('Authorization', 'Bearer valid.token')
       .expect(200);
 
-    expect(JSON.stringify(response.body)).not.toContain(PROFILE_USER.clerkUserId);
+    expect(JSON.stringify(response.body)).not.toContain(PROFILE_USER.firebaseUid);
     for (const forbidden of [
       'clerkUserId',
-      'clerkSubject',
+      'firebaseUid',
       'clerk_subject',
       'tombstone',
       'lifecycleStatus',
@@ -224,12 +225,19 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
         throw new Error(`Committed migration is missing: ${migrationPath}`);
       }
       run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, databaseUrl]);
+    const migration2Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0002_firebase_identity/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration2Path, databaseUrl]);
     }
 
     // beforeAll runs before the shared setup file's per-test env defaults.
     process.env['DATABASE_URL'] = databaseUrl;
     process.env['DIRECT_URL'] = databaseUrl;
     process.env['CLERK_SECRET_KEY'] = 'sk_test_placeholder';
+  process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
+  process.env['CORS_ORIGINS'] = 'http://localhost:3000';
     process.env['CLERK_JWT_KEY'] = 'jwt_test_placeholder';
     process.env['CLERK_WEB_ORIGIN'] = 'http://localhost:3000';
     process.env['CLERK_ISSUER'] = 'https://clerk.example.test';
@@ -248,12 +256,12 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
   beforeEach(async () => {
     await prisma.$executeRawUnsafe(
       'TRUNCATE TABLE lifecycle_events, orders, stores, user_capabilities, ' +
-        'identity_tombstones, gallery_assets, users RESTART IDENTITY',
+        'pending_deletions, admin_accounts, gallery_assets, users RESTART IDENTITY',
     );
 
     const owner = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-owner',
+        firebaseUid: 'sub-owner',
         email: 'owner@example.test',
         displayName: 'Owner',
         capabilities: { create: [{ capability: 'CUSTOMER' }] },
@@ -262,7 +270,7 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     });
     const other = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-other',
+        firebaseUid: 'sub-other',
         email: 'other@example.test',
         displayName: 'Other',
         capabilities: { create: [{ capability: 'CUSTOMER' }] },
@@ -271,7 +279,7 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     });
     const admin = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-admin',
+        firebaseUid: 'sub-admin',
         email: 'admin@example.test',
         displayName: 'Admin',
         capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'ADMIN' }] },
@@ -309,10 +317,10 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     const resolver = {
       resolveVerifiedIdentity: vi.fn(async ({ identity }: { identity: VerifiedClerkIdentity }) => {
         const row = await prisma.user.findUnique({
-          where: { clerkSubject: identity.clerkUserId },
+          where: { firebaseUid: identity.clerkUserId },
           select: {
             id: true,
-            clerkSubject: true,
+            firebaseUid: true,
             email: true,
             displayName: true,
             capabilities: { select: { capability: true } },
@@ -321,7 +329,8 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
         if (row === null) throw new UnauthorizedException('Authentication is required.');
         const user: AuthenticatedUser = Object.freeze({
           id: row.id,
-          clerkUserId: row.clerkSubject ?? '',
+          clerkUserId: row.firebaseUid ?? '',
+          firebaseUid: row.firebaseUid ?? '',
           email: row.email,
           displayName: row.displayName,
           capabilities: Object.freeze(

@@ -1,6 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { createClerkClient } from '@clerk/backend';
-import { validateEnv, type AppConfig } from '../common/config/env.validation';
 import { AccountLifecycleRepository } from './account-lifecycle.repository';
 import type {
   ProviderRevocation,
@@ -48,11 +47,11 @@ export class ClerkAccountRevocationService implements ProviderRevocation {
 
   constructor(
     private readonly repository: AccountLifecycleRepository,
-    @Optional() config?: Pick<AppConfig, 'clerkSecretKey'>,
+    @Optional() config?: { readonly clerkSecretKey?: string },
     @Optional() factory?: ClerkClientFactory,
   ) {
-    const resolved = config ?? validateEnv();
-    this.secretKey = resolved.clerkSecretKey;
+    this.secretKey =
+      config?.clerkSecretKey ?? process.env['CLERK_SECRET_KEY'] ?? 'interim-placeholder-plan02';
     this.client = (factory ?? defaultFactory)({ secretKey: this.secretKey });
   }
 

@@ -142,12 +142,19 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
         throw new Error(`Committed migration is missing: ${migrationPath}`);
       }
       run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, databaseUrl]);
+    const migration2Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0002_firebase_identity/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration2Path, databaseUrl]);
     }
 
     // beforeAll runs before the shared setup file's per-test env defaults.
     process.env['DATABASE_URL'] = databaseUrl;
     process.env['DIRECT_URL'] = databaseUrl;
     process.env['CLERK_SECRET_KEY'] = 'sk_test_placeholder';
+  process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
+  process.env['CORS_ORIGINS'] = 'http://localhost:3000';
     process.env['CLERK_JWT_KEY'] = 'jwt_test_placeholder';
     process.env['CLERK_WEB_ORIGIN'] = 'http://localhost:3000';
     process.env['CLERK_ISSUER'] = 'https://clerk.example.test';
@@ -235,12 +242,12 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
 
     await prisma.$executeRawUnsafe(
       'TRUNCATE TABLE lifecycle_events, orders, stores, user_capabilities, ' +
-        'identity_tombstones, gallery_assets, users RESTART IDENTITY',
+        'pending_deletions, admin_accounts, gallery_assets, users RESTART IDENTITY',
     );
 
     const owner = await prisma.user.create({
       data: {
-        clerkSubject: subjectFor('owner-token'),
+        firebaseUid: subjectFor('owner-token'),
         email: 'owner@example.test',
         displayName: 'Owner',
         capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'ADMIN' }] },
@@ -249,7 +256,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     });
     const customer = await prisma.user.create({
       data: {
-        clerkSubject: subjectFor('customer-token'),
+        firebaseUid: subjectFor('customer-token'),
         email: 'customer@example.test',
         displayName: 'Customer',
         capabilities: { create: [{ capability: 'CUSTOMER' }] },
@@ -258,7 +265,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     });
     const other = await prisma.user.create({
       data: {
-        clerkSubject: subjectFor('other-token'),
+        firebaseUid: subjectFor('other-token'),
         email: 'other@example.test',
         displayName: 'Other',
         capabilities: { create: [{ capability: 'CUSTOMER' }] },
@@ -267,7 +274,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     });
     const merchant = await prisma.user.create({
       data: {
-        clerkSubject: subjectFor('merchant-token'),
+        firebaseUid: subjectFor('merchant-token'),
         email: 'merchant@example.test',
         displayName: 'Merchant',
         capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'MERCHANT' }] },
@@ -371,7 +378,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     expect(response.body.displayName).toBe('New Customer');
     expect(response.body.capabilities).not.toContain('ADMIN');
     const created = await prisma.user.findUniqueOrThrow({
-      where: { clerkSubject: subjectFor('brandnew-token') },
+      where: { firebaseUid: subjectFor('brandnew-token') },
       include: { capabilities: true },
     });
     expect(created.capabilities.map((row) => row.capability)).toEqual(['CUSTOMER']);
@@ -384,7 +391,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
       .expect(200);
     expect(first.body.capabilities).toContain('ADMIN');
     const created = await prisma.user.findUniqueOrThrow({
-      where: { clerkSubject: subjectFor('adminnew-token') },
+      where: { firebaseUid: subjectFor('adminnew-token') },
       include: { capabilities: true },
     });
     expect(created.capabilities.map((row) => row.capability)).toContain('ADMIN');
@@ -427,18 +434,14 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     expect(user.lifecycleStatus).toBe('ANONYMIZED');
     expect(user.email).toBeNull();
     expect(user.displayName).toBeNull();
-    expect(user.clerkSubject).toBeNull();
+    expect(user.firebaseUid).toBeNull();
 
     const order = await prisma.order.findUniqueOrThrow({ where: { id: retainedOrderId } });
     expect(order.buyerUserId).toBe(customerId);
     expect(order.status).toBe('DELIVERED');
 
-    const digest = subjectDigestFor(subjectFor('customer-token'), TOMBSTONE_SECRET);
-    const tombstone = await prisma.identityTombstone.findUniqueOrThrow({
-      where: { subjectDigest: digest },
-    });
-    expect(tombstone.expiresAt).toBeNull();
-    expect(JSON.stringify(tombstone)).not.toContain(subjectFor('customer-token'));
+    // Interim (Plan 01.2-02): tombstone dropped in 0002; Plan 05 rewrites.
+    expect(JSON.stringify(user)).not.toContain(subjectFor('customer-token'));
   });
 
   it('stages merchant closure for obligations and finalizes once they resolve', async () => {
@@ -454,7 +457,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     const pending = await prisma.user.findUniqueOrThrow({ where: { id: merchantId } });
     expect(pending.lifecycleStatus).toBe('CLOSURE_ACCEPTED');
     expect(pending.email).not.toBeNull();
-    expect(await prisma.identityTombstone.count()).toBe(0);
+    expect(await prisma.pendingDeletion.count()).toBe(0);
     const stores = await prisma.store.findMany({ where: { ownerUserId: merchantId } });
     expect(stores.every((store) => store.status === 'CLOSED')).toBe(true);
 
@@ -468,13 +471,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
       .expect(204);
     const finalized = await prisma.user.findUniqueOrThrow({ where: { id: merchantId } });
     expect(finalized.lifecycleStatus).toBe('ANONYMIZED');
-    expect(
-      await prisma.identityTombstone.findUnique({
-        where: {
-          subjectDigest: subjectDigestFor(subjectFor('merchant-token'), TOMBSTONE_SECRET),
-        },
-      }),
-    ).not.toBeNull();
+    expect(finalized.firebaseUid).toBeNull();
   });
 
   it('denies a copied still-valid token after deletion and never re-provisions', async () => {
@@ -489,7 +486,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
       .expect(401);
     expect(await prisma.user.count()).toBe(before);
     expect(
-      await prisma.user.findFirst({ where: { clerkSubject: subjectFor('customer-token') } }),
+      await prisma.user.findFirst({ where: { firebaseUid: subjectFor('customer-token') } }),
     ).toBeNull();
   });
 });

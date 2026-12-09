@@ -8,6 +8,62 @@
 
 export type ApplicationCapability = 'CUSTOMER' | 'MERCHANT' | 'ADMIN';
 
+/** Verified Firebase identity claims (RESEARCH Patterns 1/2). */
+export interface VerifiedFirebaseIdentity {
+  readonly firebaseUid: string;
+  readonly email: string | null;
+  readonly emailVerified: boolean;
+}
+
+/** Minimal Firebase user record returned by the verifier seam's getUser. */
+export interface FirebaseUserRecord {
+  readonly uid: string;
+  readonly email?: string;
+  readonly emailVerified: boolean;
+  readonly disabled: boolean;
+}
+
+/**
+ * Firebase verifier seam (D-14). `generateSignInWithEmailLink` is deliberately
+ * NOT in this seam — email-link generation is deferred to Phase 5/6 with the
+ * emulator ActionCodeSettings note (handleCodeInApp unsupported in emulator).
+ */
+export interface FirebaseTokenVerifier {
+  verifyIdToken(
+    token: string,
+    opts?: { readonly checkRevoked?: boolean },
+  ): Promise<VerifiedFirebaseIdentity>;
+  getUser(uid: string): Promise<FirebaseUserRecord>;
+  deleteUser(uid: string): Promise<void>;
+  revokeRefreshTokens(uid: string): Promise<void>;
+}
+
+/** Runtime injection token for the Firebase verifier interface. */
+export const FIREBASE_TOKEN_VERIFIER = Symbol('FirebaseTokenVerifier');
+
+/**
+ * Invalid/expired/revoked/disabled token (401 class). Carries only the stable
+ * provider code class (e.g. auth/user-not-found) — never a raw provider
+ * message — so callers can distinguish user-not-found success in deletion.
+ */
+export class FirebaseAuthInvalidError extends Error {
+  constructor(readonly code?: string) {
+    super('Authentication is required.');
+    this.name = 'FirebaseAuthInvalidError';
+  }
+}
+
+/**
+ * Provider check unavailable on a surface that requires it (503 class, D-18).
+ * Raw provider messages never propagate beyond this class.
+ */
+export class FirebaseAuthUnavailableError extends Error {
+  constructor(readonly code?: string) {
+    super('Authentication is temporarily unavailable.');
+    this.name = 'FirebaseAuthUnavailableError';
+  }
+}
+
 /** The small set of typed claims required from a verified Clerk session. */
 export interface VerifiedClerkIdentity {
   readonly clerkUserId: string;
@@ -25,7 +81,10 @@ export interface VerifiedClerkIdentity {
  */
 export interface AuthenticatedUser {
   readonly id: string;
-  readonly clerkUserId: string;
+  readonly firebaseUid: string;
+  /** Deprecated interim alias (same value) until Plans 03/05/06 remove Clerk runtime files. */
+  readonly clerkUserId?: string;
+  readonly lifecycleStatus?: string;
   readonly email: string | null;
   readonly displayName: string | null;
   readonly capabilities: readonly ApplicationCapability[];
@@ -35,8 +94,12 @@ export interface ClerkTokenVerifier {
   verify(token: string): Promise<VerifiedClerkIdentity>;
 }
 
-/** Runtime injection token for the verifier interface (interfaces have no identity at runtime). */
-export const CLERK_TOKEN_VERIFIER = Symbol('ClerkTokenVerifier');
+/**
+ * Deprecated interim alias for FIREBASE_TOKEN_VERIFIER (same symbol) so the
+ * not-yet-rewritten Clerk-era specs/providers keep compiling until Plans
+ * 03/05/06 remove them. New code must use FIREBASE_TOKEN_VERIFIER.
+ */
+export const CLERK_TOKEN_VERIFIER = FIREBASE_TOKEN_VERIFIER;
 
 /** Runtime injection token for the cross-module identity resolver contract. */
 export const IDENTITY_RESOLVER = Symbol('IdentityResolver');
@@ -49,7 +112,7 @@ export interface IdentityResolutionResult {
 /** Cross-module contract consumed by the global guard (see CODING_CONVENTIONS). */
 export interface IdentityResolver {
   resolveVerifiedIdentity(input: {
-    readonly identity: VerifiedClerkIdentity;
+    readonly identity: VerifiedFirebaseIdentity | VerifiedClerkIdentity;
   }): Promise<IdentityResolutionResult>;
 }
 

@@ -2,21 +2,23 @@ import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
 import { PrismaService } from '../database/prisma.service';
 import { AuthModule, buildCorsOptions } from './auth.module';
-import { CLERK_TOKEN_VERIFIER } from './auth.types';
-import { ClerkAuthGuard } from './clerk-auth.guard';
-import { ClerkTokenVerifierService } from './clerk-token-verifier';
+import { FIREBASE_TOKEN_VERIFIER } from './auth.types';
+import { FirebaseAuthGuard } from './firebase-auth.guard';
+import { FirebaseTokenVerifierService } from './firebase-token-verifier';
 
 describe('AuthModule wiring', () => {
-  it('provides the official verifier contract and the global guard', async () => {
+  it('provides the Firebase verifier contract and the global guard', async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AuthModule] })
       .overrideProvider(PrismaService)
       .useValue({})
       .compile();
 
-    expect(moduleRef.get(CLERK_TOKEN_VERIFIER, { strict: false })).toBeInstanceOf(
-      ClerkTokenVerifierService,
+    expect(moduleRef.get(FIREBASE_TOKEN_VERIFIER, { strict: false })).toBeInstanceOf(
+      FirebaseTokenVerifierService,
     );
-    expect(moduleRef.get(ClerkAuthGuard, { strict: false })).toBeInstanceOf(ClerkAuthGuard);
+    expect(moduleRef.get(FirebaseAuthGuard, { strict: false })).toBeInstanceOf(
+      FirebaseAuthGuard,
+    );
   });
 
   it('builds an explicit CORS origin allowlist with credentials and no wildcard', () => {

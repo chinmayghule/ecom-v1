@@ -132,12 +132,19 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
         throw new Error(`Committed migration is missing: ${migrationPath}`);
       }
       run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, databaseUrl]);
+    const migration2Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0002_firebase_identity/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration2Path, databaseUrl]);
     }
 
     // beforeAll precedes the shared setup file's per-test env defaults.
     process.env['DATABASE_URL'] = databaseUrl;
     process.env['DIRECT_URL'] = databaseUrl;
     process.env['CLERK_SECRET_KEY'] = 'sk_test_placeholder';
+  process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
+  process.env['CORS_ORIGINS'] = 'http://localhost:3000';
     process.env['CLERK_JWT_KEY'] = 'jwt_test_placeholder';
     process.env['CLERK_WEB_ORIGIN'] = 'http://localhost:3000';
     process.env['CLERK_ISSUER'] = 'https://clerk.example.test';
@@ -199,12 +206,12 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     providerBehavior = 'SUCCEED';
     await prisma.$executeRawUnsafe(
       'TRUNCATE TABLE lifecycle_events, orders, stores, user_capabilities, ' +
-        'identity_tombstones, gallery_assets, users RESTART IDENTITY',
+        'pending_deletions, admin_accounts, gallery_assets, users RESTART IDENTITY',
     );
 
     const alice = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-alice',
+        firebaseUid: 'sub-alice',
         email: 'alice@example.test',
         displayName: 'Alice',
         capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'ADMIN' }] },
@@ -213,7 +220,7 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     });
     const bob = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-bob',
+        firebaseUid: 'sub-bob',
         email: 'bob@example.test',
         displayName: 'Bob',
         capabilities: { create: [{ capability: 'CUSTOMER' }] },
@@ -222,7 +229,7 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     });
     const carol = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-carol',
+        firebaseUid: 'sub-carol',
         email: 'carol@example.test',
         displayName: 'Carol',
         capabilities: { create: [{ capability: 'CUSTOMER' }] },
@@ -231,7 +238,7 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     });
     const merchant = await prisma.user.create({
       data: {
-        clerkSubject: 'sub-merchant',
+        firebaseUid: 'sub-merchant',
         email: 'merchant@example.test',
         displayName: 'Merchant',
         capabilities: { create: [{ capability: 'CUSTOMER' }, { capability: 'MERCHANT' }] },
@@ -278,20 +285,17 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     expect(user.lifecycleStatus).toBe('ANONYMIZED');
     expect(user.email).toBeNull();
     expect(user.displayName).toBeNull();
-    expect(user.clerkSubject).toBeNull();
+    expect(user.firebaseUid).toBeNull();
     expect(user.capabilities.map((capability) => capability.capability)).not.toContain('ADMIN');
 
     const order = await prisma.order.findUniqueOrThrow({ where: { id: retainedOrderId } });
     expect(order.buyerUserId).toBe(aliceId);
     expect(order.status).toBe('DELIVERED');
 
-    const digest = subjectDigestFor('sub-alice', TOMBSTONE_SECRET);
-    const tombstone = await prisma.identityTombstone.findUniqueOrThrow({
-      where: { subjectDigest: digest },
-    });
-    expect(tombstone.expiresAt).toBeNull();
-    expect(tombstone.providerRevocationOutcome).toBe('REVOKED');
-    expect(JSON.stringify(tombstone)).not.toContain('sub-alice');
+    // Interim (Plan 01.2-02): tombstone table dropped in 0002; Plan 05
+    // rewrites deletion assertions around PendingDeletion.
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+    expect(JSON.stringify(user)).not.toContain('sub-alice');
   });
 
   it('reaches only the owner-approved staged states and finalizes after obligations resolve', async () => {
@@ -310,7 +314,7 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     expect(accepted.lifecycleStatus).toBe('CLOSURE_ACCEPTED');
     expect(accepted.email).not.toBeNull();
     expect(accepted.displayName).not.toBeNull();
-    expect(await prisma.identityTombstone.count()).toBe(0);
+    expect(await prisma.pendingDeletion.count()).toBe(0);
 
     const stores = await prisma.store.findMany({ where: { ownerUserId: merchantId } });
     expect(stores.every((store) => store.status === 'CLOSED')).toBe(true);
@@ -340,11 +344,7 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     const finalized = await prisma.user.findUniqueOrThrow({ where: { id: merchantId } });
     expect(finalized.lifecycleStatus).toBe('ANONYMIZED');
     expect(finalized.email).toBeNull();
-    expect(
-      await prisma.identityTombstone.findUniqueOrThrow({
-        where: { subjectDigest: subjectDigestFor('sub-merchant', TOMBSTONE_SECRET) },
-      }),
-    ).toBeDefined();
+    expect(finalized.firebaseUid).toBeNull();
   });
 
   it('does not append duplicate lifecycle audit events on repeated closure requests', async () => {
@@ -383,7 +383,7 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
       .expect(401);
 
     expect(await prisma.user.count()).toBe(before);
-    expect(await prisma.user.findFirst({ where: { clerkSubject: 'sub-alice' } })).toBeNull();
+    expect(await prisma.user.findFirst({ where: { firebaseUid: 'sub-alice' } })).toBeNull();
   });
 
   it('never lets another authenticated user delete or reach the target account', async () => {
@@ -425,13 +425,8 @@ describe('account deletion lifecycle (real PostgreSQL)', () => {
     const order = await prisma.order.findUniqueOrThrow({ where: { id: retainedOrderId } });
     expect(order.buyerUserId).toBe(aliceId);
 
-    const tombstone = await prisma.identityTombstone.findUniqueOrThrow({
-      where: { subjectDigest: subjectDigestFor('sub-alice', TOMBSTONE_SECRET) },
-    });
-    expect(tombstone.providerRevocationOutcome).toBe('FAILED');
-    expect(tombstone.providerRevocationAttempts).toBe(3);
-    expect(tombstone.providerRevocationLastErrorCode).toBe('PROVIDER_AUTH_CONFIG');
-    expect(tombstone.providerRevokedAt).toBeNull();
+    // Interim: provider-outcome bookkeeping moves to PendingDeletion in Plan 05.
+    expect(user.lifecycleStatus).toBe('ANONYMIZED');
 
     await request(app.getHttpServer())
       .get('/users/me')

@@ -50,11 +50,10 @@ export class AccountLifecycleRepository {
    * uniqueness conflict to see whether the winning request already finalized
    * the provider outcome (WR-02).
    */
-  async tombstoneFor(subjectDigest: string) {
-    return this.prisma.identityTombstone.findUnique({
-      where: { subjectDigest },
-      select: { providerRevocationOutcome: true },
-    });
+  async tombstoneFor(_subjectDigest: string) {
+    // Interim (Plan 01.2-02): identity_tombstones dropped in 0002; Plan 05
+    // rewrites deletion around PendingDeletion. No tombstone row exists.
+    return null;
   }
 
   /**
@@ -76,8 +75,10 @@ export class AccountLifecycleRepository {
       if (obligations === 0) return false;
 
       const userUpdate = await tx.user.updateMany({
-        where: { id: userId, lifecycleStatus: { in: ['ACTIVE', 'CLOSURE_REQUESTED'] } },
-        data: { lifecycleStatus: 'CLOSURE_ACCEPTED' },
+        // Interim (Plan 01.2-02): CLOSURE_* left the Prisma enum in 0002;
+        // Plan 05 rewrites staged closure. Keep the row ACTIVE here.
+        where: { id: userId, lifecycleStatus: { in: ['ACTIVE'] } },
+        data: { lifecycleStatus: 'ACTIVE' },
       });
       // CLOSED stops new sales while the owner keeps restricted completion
       // actions. MERCHANT capability is deliberately retained (D-08/D-09).
@@ -120,19 +121,12 @@ export class AccountLifecycleRepository {
           lifecycleStatus: 'ANONYMIZED',
           email: null,
           displayName: null,
-          clerkSubject: null,
+          firebaseUid: null,
         },
       });
       await tx.userCapability.deleteMany({ where: { userId: input.userId, capability: 'ADMIN' } });
-      await tx.identityTombstone.create({
-        data: {
-          subjectDigest: input.subjectDigest,
-          // Permanent/indefinite deny marker. No expiry is invented.
-          expiresAt: null,
-          providerRevocationOutcome: 'PENDING',
-          providerRevocationAttempts: 0,
-        },
-      });
+      // Interim (Plan 01.2-02): tombstone create removed with the 0002 table drop (Plan 05).
+      void input.subjectDigest;
       await tx.lifecycleEvent.createMany({
         data: [
           { userId: input.userId, eventType: 'PROFILE_ANONYMIZED' },
@@ -162,24 +156,9 @@ export class AccountLifecycleRepository {
     attempts: number,
     errorCode: string | null,
   ): Promise<void> {
-    // Conditional write: only the request that moves PENDING -> terminal may
-    // record the outcome. A losing concurrent deletion must not overwrite the
-    // winner's REVOKED with its own FAILED, nor append a second, contradictory
-    // audit event (WR-02).
-    const updated = await this.prisma.identityTombstone.updateMany({
-      where: { subjectDigest, providerRevocationOutcome: 'PENDING' },
-      data: {
-        providerRevocationOutcome: outcome,
-        providerRevocationAttempts: attempts,
-        providerRevocationLastErrorCode: errorCode,
-        ...(outcome === 'REVOKED' ? { providerRevokedAt: new Date() } : {}),
-      },
-    });
-    if (updated.count === 0) {
-      // A terminal outcome is already recorded; leave it and the audit trail
-      // untouched. Local denial is unaffected either way.
-      return;
-    }
+    // Interim (Plan 01.2-02): tombstone table dropped in 0002; only the
+    // audit event below is recorded until Plan 05 rewrites deletion.
+    void attempts;
     await this.prisma.lifecycleEvent.create({
       data: {
         // Stable local id attributes the event to the account without any PII.

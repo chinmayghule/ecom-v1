@@ -108,6 +108,11 @@ beforeAll(async () => {
       throw new Error(`Committed migration is missing: ${migrationPath}`);
     }
     run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migrationPath, databaseUrl]);
+    const migration2Path = resolve(
+      __dirname,
+      '../../prisma/migrations/0002_firebase_identity/migration.sql',
+    );
+    run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', migration2Path, databaseUrl]);
   }
 
   // beforeAll runs before the shared setup file's per-test defaults, so set
@@ -115,6 +120,8 @@ beforeAll(async () => {
   process.env['DATABASE_URL'] = databaseUrl;
   process.env['DIRECT_URL'] = databaseUrl;
   process.env['CLERK_SECRET_KEY'] = 'sk_test_placeholder';
+  process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
+  process.env['CORS_ORIGINS'] = 'http://localhost:3000';
   process.env['CLERK_JWT_KEY'] = 'jwt_test_placeholder';
   process.env['CLERK_WEB_ORIGIN'] = 'http://localhost:3000';
   process.env['CLERK_ISSUER'] = 'https://clerk.example.test';
@@ -134,7 +141,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE lifecycle_events, orders, stores, user_capabilities, ' +
-      'identity_tombstones, gallery_assets, users RESTART IDENTITY',
+      'pending_deletions, admin_accounts, gallery_assets, users RESTART IDENTITY',
   );
 });
 
@@ -150,7 +157,7 @@ describe('IdentityService.resolveVerifiedIdentity (real PostgreSQL)', () => {
     );
 
     const users = await prisma.user.findMany({
-      where: { clerkSubject: verified.clerkUserId },
+      where: { firebaseUid: verified.clerkUserId },
       select: { id: true, capabilities: { select: { capability: true } } },
     });
     expect(users).toHaveLength(1);
@@ -250,10 +257,16 @@ describe('IdentityService.resolveVerifiedIdentity (real PostgreSQL)', () => {
     ).toHaveLength(1);
   });
 
-  it('denies a tombstoned subject before provisioning and stores no raw subject in the tombstone', async () => {
+  it('denies a DELETION_PENDING subject before provisioning (interim Plan 01.2-02 behaviour)', async () => {
     const subject = 'sub-deleted-1';
-    const digest = subjectDigestFor(subject, TEST_IDENTITY_CONFIG.tombstoneSecret);
-    await prisma.identityTombstone.create({ data: { subjectDigest: digest } });
+    await prisma.user.create({
+      data: {
+        firebaseUid: subject,
+        email: null,
+        displayName: null,
+        lifecycleStatus: 'DELETION_PENDING',
+      },
+    });
 
     await expect(
       service.resolveVerifiedIdentity({
@@ -265,15 +278,7 @@ describe('IdentityService.resolveVerifiedIdentity (real PostgreSQL)', () => {
       }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
-    expect(await prisma.user.count({ where: { clerkSubject: subject } })).toBe(0);
-    const columns = await prisma.$queryRaw<Array<{ column_name: string }>>`
-      SELECT column_name FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'identity_tombstones'
-    `;
-    const names = columns.map((row) => row.column_name);
-    expect(names).toContain('subject_digest');
-    expect(names.some((name) => name.includes('email'))).toBe(false);
-    expect(names).not.toContain('clerk_subject');
+    expect(await prisma.user.count({ where: { firebaseUid: subject } })).toBe(1);
   });
 
   it('accepts NULL profile columns for anonymization while live accounts are populated', async () => {
@@ -290,7 +295,7 @@ describe('IdentityService.resolveVerifiedIdentity (real PostgreSQL)', () => {
     // The D-07 path clears PII while retaining the stable user id.
     const anonymized = await prisma.user.create({
       data: {
-        clerkSubject: null,
+        firebaseUid: null,
         email: null,
         displayName: null,
         lifecycleStatus: 'ANONYMIZED',

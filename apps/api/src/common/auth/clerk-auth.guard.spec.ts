@@ -18,6 +18,7 @@ import { IsPublic } from './is-public.decorator';
 
 const VERIFIED: VerifiedClerkIdentity = Object.freeze({
   clerkUserId: 'user_verified',
+  firebaseUid: 'user_verified',
   email: 'verified@example.test',
   displayName: 'Verified',
   emailVerified: true,
@@ -26,6 +27,7 @@ const VERIFIED: VerifiedClerkIdentity = Object.freeze({
 const SERVER_USER: AuthenticatedUser = Object.freeze({
   id: 'local-user-id',
   clerkUserId: 'user_verified',
+  firebaseUid: 'user_verified',
   email: 'verified@example.test',
   displayName: 'Verified',
   capabilities: Object.freeze(['CUSTOMER'] as const),
