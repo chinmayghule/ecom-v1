@@ -4,14 +4,14 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 stopped_at: Phase 1.2 context gathered
-last_updated: "2026-12-09T07:41:21.654Z"
-last_activity: 2026-12-09 -- GSD reconciliation: inserted Phase 1.2 (Baseline Reconciliation & Firebase Migration) and Phase 3.1 (in-app notifications); next work is Phase 1.2 planning
+last_updated: "2026-12-09T08:14:37.615Z"
+last_activity: 2026-12-09 -- Phase 01.2 execution started
 progress:
-  total_phases: 10
+  total_phases: 9
   completed_phases: 1
-  total_plans: 9
+  total_plans: 14
   completed_plans: 9
-  percent: 10
+  percent: 11
 ---
 
 # Project State
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** A customer can buy a merchant's product through a safe, backend-enforced checkout (authoritative totals, validated inventory, deterministic mock payment with honest unknown-outcome handling), and the order is correctly visible and actionable to the right merchant — with ownership and authorization enforced server-side throughout.
-**Current focus:** Phase 1.2 planning — Baseline Reconciliation & Firebase Migration
+**Current focus:** Phase 01.2 — baseline-reconciliation-firebase-migration
 
 ## Current Position
 
-Phase: Phase 1 complete; next active phase is Phase 1.2 (Baseline Reconciliation & Firebase Migration); Phase 01.1 abandoned by owner decision (historical only)
-Plan: Phase 1 — 9 of 9 complete; Phase 1.2 plans not yet created
-Status: Phase 1.2 not planned
-Last activity: 2026-12-09 -- GSD reconciliation: Phase 1.2 and Phase 3.1 inserted; next work is Phase 1.2 planning
+Phase: 01.2 (baseline-reconciliation-firebase-migration) — EXECUTING
+Plan: 1 of 8
+Status: Executing Phase 01.2
+Last activity: 2026-12-09 -- Phase 01.2 execution started
 
 Progress: [█░░░░░░░░░] 10%
 
