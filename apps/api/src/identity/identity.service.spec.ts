@@ -262,6 +262,74 @@ describe('IdentityService.resolveVerifiedIdentity — read-only (real PostgreSQL
     expect(await prisma.user.count({ where: { firebaseUid: 'uid-prov-2' } })).toBe(1);
   });
 
+  it('IN-04: rejects a getUser result whose uid or email disagrees with the token identity', async () => {
+    const mismatchedUid = createFakeFirebaseVerifier({
+      tokens: {
+        't-uid': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-token', email: 'token@example.test' }),
+        },
+      },
+      users: {
+        'uid-token': {
+          uid: 'uid-someone-else',
+          email: 'token@example.test',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    await expect(
+      service.provision({ token: 't-uid', displayName: 'Mismatch' }, mismatchedUid),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-token' } })).toBe(0);
+
+    const mismatchedEmail = createFakeFirebaseVerifier({
+      tokens: {
+        't-email': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-token-2', email: 'token@example.test' }),
+        },
+      },
+      users: {
+        'uid-token-2': {
+          uid: 'uid-token-2',
+          email: 'other@example.test',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    await expect(
+      service.provision({ token: 't-email', displayName: 'Mismatch' }, mismatchedEmail),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(await prisma.user.count({ where: { firebaseUid: 'uid-token-2' } })).toBe(0);
+
+    // Case/whitespace-only differences normalize away and provision fine.
+    const equivalentEmail = createFakeFirebaseVerifier({
+      tokens: {
+        't-case': {
+          kind: 'valid',
+          identity: validIdentity({ firebaseUid: 'uid-token-3', email: 'Token@Example.Test' }),
+        },
+      },
+      users: {
+        'uid-token-3': {
+          uid: 'uid-token-3',
+          email: ' token@example.test ',
+          emailVerified: true,
+          disabled: false,
+        },
+      },
+    });
+    const result = await service.provision(
+      { token: 't-case', displayName: 'Equivalent' },
+      equivalentEmail,
+    );
+    expect(result.created).toBe(true);
+    expect(result.profile.email).toBe('token@example.test');
+  });
+
   it('rejects unverified email, admin UID, pending deletion, missing user, outage and blank name', async () => {
     const makeVerifier = (
       uid: string,

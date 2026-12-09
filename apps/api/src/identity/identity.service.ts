@@ -43,6 +43,13 @@ function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
 
+/** IN-04: emails cross the token/provider trust boundary — compare normalized. */
+function normalizeEmail(email: string | null | undefined): string | null {
+  if (email === null || email === undefined) return null;
+  const normalized = email.trim().toLowerCase();
+  return normalized.length > 0 ? normalized : null;
+}
+
 const CAPABILITY_ORDER: readonly ApplicationCapability[] = ['CUSTOMER', 'MERCHANT'];
 
 function toAuthenticatedUser(record: LocalUserRecord): AuthenticatedUser {
@@ -136,13 +143,25 @@ export class IdentityService implements IdentityResolver {
       }
       throw new UnauthorizedException(AUTHENTICATION_FAILED);
     }
+    // IN-04 (LOW-04): cross-check the getUser result at this trust-boundary
+    // seam — the provider record must be the token's identity, and a
+    // provider email that disagrees with the (verified) token email after
+    // normalization is a 401, never silently stored.
+    if (providerUser.uid !== identity.firebaseUid) {
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
     if (providerUser.disabled) {
       throw new UnauthorizedException(AUTHENTICATION_FAILED);
     }
     if (providerUser.emailVerified !== true) {
       throw new ForbiddenException(EMAIL_NOT_VERIFIED_CODE);
     }
-    const email = providerUser.email ?? identity.email;
+    const tokenEmail = normalizeEmail(identity.email);
+    const providerEmail = normalizeEmail(providerUser.email);
+    if (providerEmail !== null && tokenEmail !== null && providerEmail !== tokenEmail) {
+      throw new UnauthorizedException(AUTHENTICATION_FAILED);
+    }
+    const email = providerEmail ?? tokenEmail ?? identity.email;
 
     if ((await this.repository.findAdminByFirebaseUid(identity.firebaseUid)) !== undefined) {
       throw new ForbiddenException(PROVISIONING_REQUIRED_CODE);
