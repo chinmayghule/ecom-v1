@@ -351,6 +351,11 @@ describe('identity API — role and ownership denials (real PostgreSQL)', () => 
     process.env['DIRECT_URL'] = databaseUrl;
     process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
     process.env['CORS_ORIGINS'] = 'http://localhost:3000';
+    // IN-09: setup now restores the emulator host between tests, so this
+    // beforeAll (which runs after the first describe's tests) must set the
+    // harness emulator host explicitly instead of relying on the leak.
+    process.env['NODE_ENV'] = 'test';
+    process.env['FIREBASE_AUTH_EMULATOR_HOST'] = '127.0.0.1:9099';
     prisma = new PrismaService();
     await prisma.onModuleInit();
   });
