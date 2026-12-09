@@ -4,7 +4,7 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 stopped_at: Phase 1.2 context gathered
-last_updated: "2026-12-09T08:17:44.326Z"
+last_updated: "2026-12-09T08:24:57.141Z"
 last_activity: 2026-12-09
 progress:
   total_phases: 9
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 01.2 (baseline-reconciliation-firebase-migration) — EXECUTING
-Plan: 2 of 8
+Plan: 3 of 8
 Status: Ready to execute
 Last activity: 2026-12-09
 
@@ -59,6 +59,7 @@ Progress: [██████░░░░] 64%
 | Phase 01 P08 | 12min | 3 tasks | 12 files |
 | Phase 01 P09 | 15min | 3 tasks | 12 files |
 | Phase 01.2 P01 | ~10min | 2 tasks | 3 files |
+| Phase 01.2 P02 | 35min | 2 tasks | 33 files |
 
 ## Accumulated Context
 
@@ -104,6 +105,7 @@ Recent decisions affecting current work:
 - [Phase 01]: CI and local converge on one pnpm run verify:phase-01 gate; generate the Prisma client and run strict typecheck explicitly because pnpm install scripts are disabled — Clean committed snapshot must build and pass without local-only generated artifacts; vp check provides lint only
 - [Phase 01]: Vite+ format debt is recorded in deferred-items.md, not mass-reformatted; the enforced check runs lint with strict typecheck as an explicit API step — Pre-existing formatting differences are out of scope for the integration-proof plan and touch owner-managed files
 - [Phase ?]: [01.2-01] firebase-admin@14.5.1 + firebase-tools@15.37.0 exact pins owner-approved 2026-12-09 per ADR-016 age rule; nothing installed in Plan 01
+- [Phase ?]: [01.2-02] Migration 0002 + FIREBASE_TOKEN_VERIFIER seam landed; interim legacy bridge until Plans 03/05/06
 
 ### Pending Todos
 
@@ -130,6 +132,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T08:17:26.021Z
+Last session: 2026-12-09T08:24:41.037Z
 Stopped at: Phase 1.2 context gathered
 Resume file: None
