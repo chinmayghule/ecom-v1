@@ -25,7 +25,9 @@ const VALID_ENV: NodeJS.ProcessEnv = {
   DIRECT_URL: 'postgresql://migration@db.internal:5432/migration_db',
   FIREBASE_PROJECT_ID: 'demo-ecom-test',
   CORS_ORIGINS: 'http://localhost:3000',
-  // Satisfies the fail-closed credential rule (MEDIUM-04c).
+  // Satisfies the fail-closed credential rule (MEDIUM-04c); `test` is on
+  // the WR-01 emulator allowlist.
+  NODE_ENV: 'test',
   FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
 };
 

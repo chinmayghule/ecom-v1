@@ -14,7 +14,9 @@ const BASE_ENV: NodeJS.ProcessEnv = {
   FIREBASE_PROJECT_ID: 'demo-ecom-test',
   CORS_ORIGINS: 'http://localhost:3000',
   // Satisfies the fail-closed credential rule (MEDIUM-04c) for the valid-config
-  // cases below; production-rejection cases override NODE_ENV.
+  // cases below; production-rejection cases override NODE_ENV. `test` is on
+  // the WR-01 emulator allowlist.
+  NODE_ENV: 'test',
   FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
 };
 
