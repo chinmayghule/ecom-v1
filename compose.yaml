@@ -8,7 +8,10 @@ services:
       POSTGRES_PASSWORD: ecom_local_dev
       POSTGRES_DB: ecom_dev
     ports:
-      - "5432:5432"
+      # Host port is parametrized so the verify gate's Compose-boot smoke can
+      # publish PostgreSQL on a free host port in CI, where a service
+      # container already binds 5432. Default remains 5432 for local dev.
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

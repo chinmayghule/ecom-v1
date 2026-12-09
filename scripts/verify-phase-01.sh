@@ -149,7 +149,11 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   # Boot exactly the shipped compose.yaml environment (development NODE_ENV
   # + emulator host default): never override NODE_ENV or
   # FIREBASE_AUTH_EMULATOR_HOST here, or this gate stops proving HIGH-01.
-  if ! docker compose up -d --build postgres api; then
+  # Only PostgreSQL's HOST-side published port is moved (default 15432 here):
+  # in CI a postgres service container already binds host 5432 for the whole
+  # job, so publishing 5432 again fails before the app can boot. The api
+  # service env and the container-side 5432 are untouched.
+  if ! POSTGRES_HOST_PORT="${POSTGRES_HOST_PORT:-15432}" docker compose up -d --build postgres api; then
     compose_down
     die "docker compose up failed; shipped Compose env did not boot"
   fi
