@@ -2,9 +2,9 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: verifying
-stopped_at: Completed 01.2-09-PLAN.md
-last_updated: "2026-12-09T09:29:31.039Z"
+status: executing
+stopped_at: Completed 01.2-10-PLAN.md
+last_updated: "2026-12-09T09:39:36.630Z"
 last_activity: 2026-12-09
 progress:
   total_phases: 9
@@ -28,8 +28,8 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 01.2 (baseline-reconciliation-firebase-migration) — EXECUTING
-Plan: 9 of 11 (gap closure Plans 09–11 after gaps_found verification)
-Status: Gap closure in progress — 01.2-09 complete (HIGH-01 + MEDIUM-04); 10/11 remain
+Plan: 10 of 11 complete (gap closure Plans 09–11 after gaps_found verification)
+Status: Gap closure in progress — 01.2-10 complete (HIGH-02 + MEDIUM-01/02/05); 11 remains
 Last activity: 2026-12-09
 
 Progress: [██████░░░░] 64%
@@ -67,6 +67,7 @@ Progress: [██████░░░░] 64%
 | Phase 01.2 P07 | ~7min | 2 tasks | 3 files |
 | Phase 01.2 P08 | ~10min | 2 tasks | 8 files |
 | Phase 01.2 P09 | ~25min | 2 tasks | 13 files |
+| Phase 01.2 P10 | ~10min | 2 tasks | 20 files |
 
 ## Accumulated Context
 
@@ -121,6 +122,7 @@ Recent decisions affecting current work:
 - [Phase ?]: 01.2-07: Firebase OpenAPI contract + acceptance role-matrix green
 - [Phase ?]: 01.2-08: docs reconciled to shipped Firebase (Clerk historical, ADR-002 bootstrap-note addendum only, D-04 sequential exception recorded in GIT_WORKFLOW)
 - [Phase 01.2]: 01.2-09 (gap closure HIGH-01 + MEDIUM-04): Compose ships NODE_ENV=development + emulator host (D-16); validateEnv normalized NODE_ENV comparison, service-account shape/project_id check, credential-required rule; verify gate boots Compose to /health/live
+- [Phase 01.2]: 01.2-10 (gap closure HIGH-02 + MEDIUM-01/02/05): ordinary ADMIN capability retired at type/guard/DTO/data layers (migration 0003 deletes ADMIN rows + enum value); AdminAccount is the sole admin authority; one pg_advisory_xact_lock serializes bootstrap/last-admin mutations; bootstrap email only from injected validated AppConfig (D-11 inert semantics unchanged)
 
 ### Pending Todos
 
@@ -147,6 +149,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T09:29:31.009Z
-Stopped at: Completed 01.2-09-PLAN.md
+Last session: 2026-12-09T09:39:36.600Z
+Stopped at: Completed 01.2-10-PLAN.md
 Resume file: None
