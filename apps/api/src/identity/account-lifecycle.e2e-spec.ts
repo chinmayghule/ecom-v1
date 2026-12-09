@@ -97,6 +97,7 @@ const TOKEN_UIDS: Readonly<Record<string, string>> = Object.freeze({
   'gone-token': 'uid-gone',
   'revoked-token': 'uid-revoked',
   'unavailable-token': 'uid-unavailable',
+  'admin-token': 'uid-admin',
 });
 
 describe('account deletion lifecycle — local-first (real PostgreSQL)', () => {
@@ -167,7 +168,7 @@ describe('account deletion lifecycle — local-first (real PostgreSQL)', () => {
       ),
       // 'uid-gone' deliberately absent: getUser/deleteUser report user-not-found.
       users: Object.fromEntries(
-        ['uid-alice', 'uid-bob', 'uid-orphan', 'uid-revoked', 'uid-unavailable'].map((uid) => [
+        ['uid-alice', 'uid-bob', 'uid-orphan', 'uid-revoked', 'uid-unavailable', 'uid-admin'].map((uid) => [
           uid,
           { uid, email: `${uid}@example.test`, emailVerified: true, disabled: false },
         ]),
@@ -442,6 +443,30 @@ describe('account deletion lifecycle — local-first (real PostgreSQL)', () => {
       where: { userId: placeholder.id },
     });
     expect(pending.attempts).toBe(1);
+  });
+
+  it('administrator UID -> deliberate 403, no user/pending row, no provider call (HIGH-03)', async () => {
+    await prisma.adminAccount.create({
+      data: { firebaseUid: 'uid-admin', email: 'admin@example.test', status: 'ACTIVE' },
+    });
+    const usersBefore = await prisma.user.count();
+
+    const response = await request(app!.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer admin-token')
+      .expect(403);
+    expect(response.body).toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+
+    // No placeholder may be created for an admin UID (that insert would hit
+    // the D-10 disjointness trigger), no pending row, no provider deletion.
+    expect(await prisma.user.count()).toBe(usersBefore);
+    expect(await prisma.user.findUnique({ where: { firebaseUid: 'uid-admin' } })).toBeNull();
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+    expect(seamDeleteCalls).toEqual([]);
+    // The admin row itself is untouched.
+    expect(
+      await prisma.adminAccount.findUnique({ where: { firebaseUid: 'uid-admin' } }),
+    ).not.toBeNull();
   });
 
   it('accepts no client-supplied target: another user deletes only themselves', async () => {

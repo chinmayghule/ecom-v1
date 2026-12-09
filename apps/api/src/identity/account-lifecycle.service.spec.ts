@@ -1,4 +1,8 @@
-import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FirebaseAuthInvalidError,
@@ -20,6 +24,7 @@ import type { ProviderAccountDeletion } from './account-lifecycle.types';
 const UID = 'uid-alice-must-not-leak';
 
 interface RepositoryStub {
+  findAdminByFirebaseUid: ReturnType<typeof vi.fn>;
   beginDeletion: ReturnType<typeof vi.fn>;
   finalizeDeletion: ReturnType<typeof vi.fn>;
   recordDeletionFailure: ReturnType<typeof vi.fn>;
@@ -27,6 +32,7 @@ interface RepositoryStub {
 
 function repositoryStub(userId = 'user-1'): RepositoryStub {
   return {
+    findAdminByFirebaseUid: vi.fn(async () => undefined),
     beginDeletion: vi.fn(async () => ({ userId })),
     finalizeDeletion: vi.fn(async () => undefined),
     recordDeletionFailure: vi.fn(async () => undefined),
@@ -163,6 +169,21 @@ describe('AccountLifecycleService — local-first deletion (D-13)', () => {
       ServiceUnavailableException,
     );
     expect(repo.beginDeletion).not.toHaveBeenCalled();
+  });
+
+  it('administrator UID -> deliberate 403 before any transaction or provider call (HIGH-03)', async () => {
+    repo.findAdminByFirebaseUid.mockResolvedValue({ id: 'admin-1' });
+    const deleter = deleterStub();
+    const service = serviceWith(repo, deleter);
+
+    await expect(service.deleteAccount({ token: 'token-1' }, verifierStub())).rejects.toThrow(
+      new ForbiddenException('Administrator accounts cannot be deleted through this endpoint.'),
+    );
+    expect(repo.findAdminByFirebaseUid).toHaveBeenCalledWith(UID);
+    expect(repo.beginDeletion).not.toHaveBeenCalled();
+    expect(deleter.deleteProviderUser).not.toHaveBeenCalled();
+    expect(repo.finalizeDeletion).not.toHaveBeenCalled();
+    expect(repo.recordDeletionFailure).not.toHaveBeenCalled();
   });
 
   it('orphan identity: beginDeletion creates the placeholder path with the same sync semantics', async () => {

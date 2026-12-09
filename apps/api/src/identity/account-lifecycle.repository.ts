@@ -16,6 +16,16 @@ import { PrismaService } from '../common/database/prisma.service';
 export class AccountLifecycleRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** D-10 app check (mirrors IdentityRepository): an admin UID must never
+   * enter the ordinary deletion placeholder flow. */
+  async findAdminByFirebaseUid(firebaseUid: string): Promise<{ readonly id: string } | undefined> {
+    const row = await this.prisma.adminAccount.findUnique({
+      where: { firebaseUid },
+      select: { id: true },
+    });
+    return row ?? undefined;
+  }
+
   /**
    * Begin deletion for a verified Firebase UID. Provisioned users transition
    * ACTIVE -> DELETION_PENDING (repeat calls on DELETION_PENDING are safe:

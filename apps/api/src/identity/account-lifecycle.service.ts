@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   Inject,
   Injectable,
   Optional,
@@ -22,6 +23,10 @@ import { FirebaseAccountDeletionService } from './firebase-account-deletion';
 
 const AUTHENTICATION_FAILED = 'Authentication is required.';
 const AUTH_UNAVAILABLE = 'Authentication is temporarily unavailable.';
+/** Stable, non-sensitive admin-deletion refusal (HIGH-03): the exception
+ * filter renders any ForbiddenException as 403 FORBIDDEN. */
+const ADMIN_DELETION_FORBIDDEN =
+  'Administrator accounts cannot be deleted through this endpoint.';
 
 /**
  * Local-first account deletion (ADR-004, D-13/D-18), one endpoint for
@@ -32,7 +37,9 @@ const AUTH_UNAVAILABLE = 'Authentication is temporarily unavailable.';
  *     confirms the Firebase user exists (this service is the named D-18
  *     caller; the global guard does ordinary signature verification only).
  *     Revoked/invalid -> 401, unavailable -> 503 fail-closed. NO transaction
- *     has run yet, so a failed pre-check writes nothing.
+ *     has run yet, so a failed pre-check writes nothing. An AdminAccount
+ *     UID is refused there too (403, HIGH-03/D-10) — admins use the
+ *     separate Phase 6 flow (D-12), never this endpoint.
  *  2. ONE transaction denies local access (DELETION_PENDING, profile
  *     cleared, pending row) and commits BEFORE any provider call.
  *  3. Exactly one sync provider deleteUser attempt outside the transaction:
@@ -79,6 +86,14 @@ export class AccountLifecycleService {
       } else {
         throw new UnauthorizedException(AUTHENTICATION_FAILED);
       }
+    }
+
+    // HIGH-03: mirror provisioning's D-10 admin rejection. An administrator
+    // must use the separate admin flow (Phase 6, D-12), never this endpoint;
+    // without this check the placeholder insert hits the disjointness
+    // trigger as an unhandled 500. No transaction/provider call on this path.
+    if ((await this.repository.findAdminByFirebaseUid(firebaseUid)) !== undefined) {
+      throw new ForbiddenException(ADMIN_DELETION_FORBIDDEN);
     }
 
     const { userId } = await this.repository.beginDeletion(firebaseUid);
