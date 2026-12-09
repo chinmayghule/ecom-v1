@@ -92,7 +92,7 @@ Plans:
 - [x] 01.2-06-PLAN.md — Firebase Auth emulator spec (real Admin SDK) in verify gate; purge Clerk from runtime/config/Compose/CI/tests (D-14, D-16)
 - [x] 01.2-07-PLAN.md — OpenAPI Firebase contract + deterministic baseline; role-matrix/acceptance completion (D-20, AUTH-01..06)
 - [x] 01.2-08-PLAN.md — Docs slice: identity/ops docs to Firebase, Clerk historical, ADR-002 bootstrap addendum, GIT_WORKFLOW 1.2 exception (D-21, D-04)
-- [ ] 01.2-09-PLAN.md — Gap closure (HIGH-01 + MEDIUM-04): Compose boots (NODE_ENV=development), fail-closed env validation, Compose-boot smoke in verify gate
+- [x] 01.2-09-PLAN.md — Gap closure (HIGH-01 + MEDIUM-04): Compose boots (NODE_ENV=development), fail-closed env validation, Compose-boot smoke in verify gate
 - [ ] 01.2-10-PLAN.md — Gap closure (HIGH-02 + MEDIUM-01/02/05): remove ordinary ADMIN capability everywhere (migration 0003), advisory-lock bootstrap/last-admin, AppConfig bootstrap email
 - [ ] 01.2-11-PLAN.md — Gap closure (HIGH-03 + MEDIUM-03 + SC2/A3): admin-UID DELETE 403, P2002-retry orphan deletion, CONFORMITY A3 discharge note
 
@@ -294,7 +294,7 @@ Notes:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Platform Foundation & Identity | 9/9 | Complete   | 2026-11-17 |
-| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 8/8 | Complete   | 2026-12-09 |
+| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 9/11 | In Progress|  |
 | 2. Gallery, Stores & Catalogue | 0/TBD | Not started | - |
 | 3. Cart, Checkout, Payments & Orders | 0/TBD | Not started | - |
 | 3.1. In-App Notifications (Backend) (INSERTED) | 0/TBD | Not started | - |
