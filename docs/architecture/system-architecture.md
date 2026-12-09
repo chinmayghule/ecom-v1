@@ -1,8 +1,9 @@
 # System Architecture
 
-**Status:** proposed for owner review. This document describes the **target**
-architecture. It is not a description of the current Phase 1 implementation,
-which still uses Clerk (see README discrepancy D1).
+**Status:** owner-approved architecture baseline (owner, 2026-12-08). This
+document describes the **target** architecture; design details still labelled
+**[PROPOSED]** remain open. It is not a description of the current Phase 1
+implementation, which still uses Clerk (see README discrepancy D1).
 
 **Legend:** **[CONFIRMED]** = owner decision or accepted requirement;
 **[PROPOSED]** = technical recommendation awaiting approval;
@@ -137,7 +138,7 @@ enqueues a job.
 | **Orders and fulfilment** | Orders, order items, the order status as the fulfilment lifecycle, order state machine, merchant-scoped views, ship/deliver transitions. | Payment authorization, stock arithmetic (uses Inventory), customer profile. |
 | **Notifications** | In-app notification rows, server-derived recipient resolution, read state, dedupe and the fan-out handler. No external delivery provider. | Email/SMS/push delivery, authorization decisions, business state. |
 | **Administration** | Admin principal from the local AdminAccount record; the documented minimum operational scope (account/identity visibility and session revocation; merchant/store/obligation visibility; product take-down; category and gallery management; order/payment/job visibility; audit history) plus the background-processes dashboard. Explicit exceptions are narrow: manual job trigger/retry is audited, and delivery corrections require evidence and audit. | Ordinary user flows, shared credentials, public signup, or an email-allowlist/claim-based admin check. |
-| **Jobs** | Durable job rows, the protected dispatch endpoint, claim/lease/reap/retry/dead-letter mechanics and the handler registry. Runs inside the API process as an ordinary internal service. One Jobs module with internal dispatcher/handler-registry/query services, with handler implementations owned by their domain modules, is the architecture recommendation pending U-20. | Business decisions; handlers call the owning module idempotently. It is not a separate background module or worker deployment. |
+| **Jobs** | Durable job rows, the protected dispatch endpoint, claim/lease/reap/retry/dead-letter mechanics and the handler registry. Runs inside the API process as an ordinary internal service. One Jobs module with internal dispatcher/handler-registry/query services, with handler implementations owned by their domain modules (owner-approved 2026-12-09, U-20). | Business decisions; handlers call the owning module idempotently. It is not a separate background module or worker deployment. |
 | **Audit** | Append-only audit and lifecycle events with actor, action, resource and non-PII detail. | Mutable business state, secrets, raw provider subjects, PII. |
 | **OpenAPI assembler** | The single `/api/v1` contract document and generated-client drift gate. | Runtime business logic or a second handwritten schema. |
 
@@ -245,7 +246,7 @@ U-18 resolved). There is no permanent HMAC tombstone: the pending-deletion recor
 and provider UID are retained only until Firebase deletion is confirmed, then the
 UID is cleared, with no email-based reconnection.
 
-**Admin sign-in.** Administrators authenticate with passwordless Firebase email-link sign-in; there is no TOTP/MFA/SMS or recovery-code store. The link proves authentication only. The local `AdminAccount` record still decides authorization, last-admin protection still applies, and recovery is a fresh email link or out-of-band replacement by another active administrator. Admin routes and sensitive operations also run the Firebase revocation check (U-12).
+**Admin sign-in.** Administrators authenticate with passwordless Firebase email-link sign-in; there is no TOTP/MFA/SMS or recovery-code store. The link proves authentication only. The local `AdminAccount` record still decides authorization, and last-admin protection still applies. Recovery is a fresh email link; for a single admin the mailbox is the authentication boundary, and a lost sole-admin mailbox requires out-of-band operator access (Firebase project owner console plus database) to provision a replacement identity. Another active administrator, where one exists, may provision the replacement instead. The single-admin bootstrap/recovery runbook is in [`operations-cost.md`](operations-cost.md) §10.1. Admin routes and sensitive operations also run the Firebase revocation check (U-12).
 
 **Orphan identities (M7).** A Firebase identity whose local account context was never completed is allowed to remain. There is no automatic orphan-identity deletion; an authenticated deletion path lets the user remove an unwanted identity using the same fail-closed guards.
 
@@ -342,12 +343,15 @@ Processing (bounded batch)
   review, with no extra powers beyond that review.
 
 Background job inventory: `FIREBASE_DELETE_IDENTITY`, `PAYMENT_RECONCILE`
-(including stale undispatched `INITIATED` attempts) and `REFUND_PROCESS`.
+(including stale undispatched `INITIATED` attempts), `REFUND_PROCESS`,
+`NOTIFICATION_FANOUT` (re-resolve recipients and insert notification rows
+idempotently) and `NOTIFICATION_PURGE` (bounded deletion using the current
+retention setting).
 Synchronous work stays synchronous: cart mutation, checkout T1/T2, ordinary
 order transitions, inventory adjustment, account/store closure transactions and
 admin actions.
 
-Job types and per-type steps are in [`flows.md`](flows.md) §12. Code organisation: one Jobs module with internal dispatcher, handler-registry and query services, with handler implementations owned by their domain modules, is the recommendation pending owner approval (U-20); there is no separate worker or background deployment.
+Job types and per-type steps are in [`flows.md`](flows.md) §12. Code organisation: one Jobs module with internal dispatcher, handler-registry and query services, with handler implementations owned by their domain modules (owner-approved 2026-12-09, U-20); there is no separate worker or background deployment.
 
 ### 8.1 In-app notifications
 
@@ -361,7 +365,8 @@ Delivery is the row becoming visible through the read API; there is no push.
 `link_path` is server-generated and validated against an allowlist (never a
 client-supplied URL), and the notification endpoints are rate-limited per
 principal.
-Notifications are UI/operational state with a short retention, not business
+Notifications are UI/operational state with an admin-configurable retention
+(default 30 days, bounds 1–365, persisted in `system_settings`), not business
 records, and audit remains the durable record of privileged actions. The design
 is in [ADR-018](decisions/ADR-018-in-app-notifications.md).
 
@@ -376,7 +381,7 @@ source of truth for deployment shape.
 |---|---|---|
 | Web | Next.js App Router on **Vercel Hobby** | Static/edge delivery; serverless functions cold-start. |
 | API | NestJS in **Docker** on **Render Free** (approved initial backend host) **[CONFIRMED]** | Spins down after 15 minutes idle with roughly a 1 minute wake; 750 instance hours/month, 0.1 CPU/512MB, ephemeral filesystem, no one-off jobs or shell. No always-on worker. |
-| Database | **Neon Free** PostgreSQL | Autosuspend when idle; pooled connections from the API. Jobs are normal rows. No backups, offsite storage or disaster recovery are implemented (U-14); Neon's 6 h PITR plus one manual snapshot are the only residual protection. |
+| Database | **Neon Free** PostgreSQL | Autosuspend when idle; pooled connections from the API. Jobs are normal rows. No backups, offsite storage or disaster recovery are implemented (U-14); Neon's 6 h PITR and one manual snapshot are residual provider capabilities, not relied upon or guaranteed. |
 | Identity | **Firebase Authentication**, Spark plan, **one project** | Administrators have separate Firebase user records in the same project; app authorization comes from PostgreSQL. Tokens are verified against the single project. |
 | Scheduler | **cron-job.org** | Sends an authenticated HTTPS POST with a secret custom header to the protected dispatch endpoint; the trigger is not the processor. |
 | Payments | In-process mock adapter | No external payment dependency; no card data. |
@@ -400,9 +405,10 @@ zero-spend constraint is **[CONFIRMED]**. Other deployment details remain
 **Backups and disaster recovery.** No backups, offsite storage, retention
 policies or disaster recovery are implemented (U-14, 2026-12-08). This is a
 zero-spend personal portfolio project with no production data, so data loss is
-an accepted risk. Neon's existing 6 h PITR plus one manual snapshot are the only
-residual protection. No RPO or RTO is claimed; production backup strategies are
-informational only and not part of this architecture.
+an accepted risk. Neon's 6 h PITR and one manual snapshot are residual provider
+capabilities, not relied upon or guaranteed. No RPO or RTO is claimed;
+production backup strategies are informational only and not part of this
+architecture.
 
 **Versioning.** The public API contract is versioned in the URL (`/api/v1`), and
 each application component (backend, frontend) carries its own Semantic

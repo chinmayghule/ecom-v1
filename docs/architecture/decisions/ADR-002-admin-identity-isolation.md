@@ -43,10 +43,16 @@ for administrators.
   MFA, SMS or recovery codes. Ordinary users start with email/password (see
   [ADR-001](ADR-001-firebase-authentication.md)).
 - **Confirmed recovery (U-02):** request a fresh email link to the registered
-  admin address. If that mailbox is unavailable, another active administrator
-  provisions a replacement admin identity out-of-band through the Admin SDK.
-  Last-admin protection remains: the system must not allow removal or
-  suspension of the final active administrator.
+  admin address. For a single-admin arrangement the mailbox is the
+  authentication boundary; there is no TOTP or recovery code. If the sole
+  administrator loses the mailbox, in-band recovery is impossible and recovery
+  requires out-of-band operator access to the Firebase project owner console
+  and the database to provision a replacement admin identity. Where another
+  active administrator exists, that administrator may provision the
+  replacement out-of-band through the Admin SDK instead. Last-admin protection
+  remains: the system must not allow removal or suspension of the final active
+  administrator.
+- **Bootstrap/recovery runbook (RESOLVED, owner 2026-12-09):** the single-admin runbook is documented in [`../operations-cost.md`](../operations-cost.md) §10.1. The owner holds Firebase project-owner console access and database access; a replacement `AdminAccount` (with its separate Firebase admin user) is seeded by an audited one-off procedure. It does not assume a second administrator exists.
 
 ## Administrator scope
 
@@ -115,13 +121,14 @@ reopened here.
 - Admin provisioning is deliberately manual and slower; that is the intended
   trade-off.
 - Passwordless email-link sign-in removes MFA and recovery-code burden, but
-  makes access depend on the registered admin mailbox. A lost mailbox is
-  recovered by another active administrator, not by self-service.
+  makes access depend on the registered admin mailbox. A lost single-admin
+  mailbox is recovered only by out-of-band operator access, not by self-service.
 - Last-admin protection is a required guard: losing the final administrator
   would leave no in-band recovery path.
-- A lost admin credential is recovered with a fresh email link, or by another
-  active administrator provisioning a replacement identity out-of-band through
-  the Admin SDK (U-02 resolved).
+- A lost admin credential is recovered with a fresh email link, or, when the
+  mailbox is lost, by out-of-band operator provisioning of a replacement
+  identity (another active administrator if one exists, otherwise Firebase
+  project owner plus database access) (U-02 resolved).
 - If a custom claim is used for UI hints, the server must still ignore it for
   authorization. A stale or forged claim changes nothing.
 

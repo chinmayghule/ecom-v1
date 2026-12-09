@@ -1,5 +1,13 @@
 # Phase 1 Journeys — Contract Map and Downstream Ownership
 
+> **Historical Phase 1 record (superseded for the target).** The Clerk-based
+> contracts below are Phase 1 evidence. The confirmed target is Firebase
+> Authentication
+> ([ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md)), and
+> the permanent keyed tombstone mentioned in the customer journey was superseded
+> on 2026-12-08 (U-18: temporary pending-deletion record only). Recorded Phase 1
+> results are not rewritten; forward-looking statements are corrected inline.
+
 Phase 1 (Platform Foundation & Identity) ships no browser UI and no commerce
 modules. This document maps each actor's real journey to the API contract that
 Phase 1 provides and names the later phase that owns the remaining substance.
@@ -55,9 +63,10 @@ deletion/closure contract lives in
    row is a non-disclosing 404), and the Phase 1 ownership proof exercises that
    exact pattern in a test-only fixture.
 5. **Delete the account.** `DELETE /users/me` anonymizes personal fields in place,
-   retains the stable local id and any order references, and writes a permanent
-   keyed HMAC tombstone so a copied, still-valid token cannot re-provision the
-   subject (AUTH-06).
+   retains the stable local id and any order references, and (historical Phase 1)
+   wrote a permanent keyed HMAC tombstone so a copied, still-valid token could not
+   re-provision the subject (AUTH-06). The target replaces the permanent tombstone
+   with a temporary pending-deletion record (U-18 resolved, 2026-12-08).
 
 **Downstream owners:** the storefront, the Firebase Authentication sign-in UI
 (email/password for ordinary users; passwordless email-link for administrators on
@@ -82,9 +91,11 @@ the Phase 1 handoff those phases consume.
    `DELETE /users/me` returns `CLOSURE_ACCEPTED` (202): new sales stop, store
    status becomes `CLOSED`, the `MERCHANT` capability is retained for restricted
    completion/refund work, and anonymization is deferred until obligations
-   resolve. Only `ANONYMIZED` identities and keyed-tombstoned subjects are denied
-   locally, so a staged-closure merchant can still authenticate to finish work.
-   No legal retention duration or new lifecycle state was invented.
+   resolve. In the historical Phase 1, only `ANONYMIZED` identities and
+   keyed-tombstoned subjects were denied locally (the target denies via the
+   temporary pending-deletion record), so a staged-closure merchant can still
+   authenticate to finish work. No legal retention duration or new lifecycle
+   state was invented.
 
 **Downstream owners:** customer-to-merchant self-onboarding, store profile,
 product CRUD, publish/archive, inventory and the gallery-scoped image picker are

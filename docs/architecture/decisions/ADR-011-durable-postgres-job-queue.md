@@ -1,6 +1,6 @@
 # ADR-011: Durable PostgreSQL Jobs with a cron-job.org Wake-Up Trigger
 
-- **Status:** Confirmed direction (owner-approved execution model, scheduler and admin dashboard) / Proposed details (code organisation recommendation pending owner approval)
+- **Status:** Confirmed direction (owner-approved execution model, scheduler, admin dashboard and code organisation)
 - **Date:** 2026-12-05 (corrected 2026-12-06; updated 2026-12-08)
 - **Decision owner:** project owner (execution model, scheduler and admin dashboard) / architecture baseline (details and code-organisation recommendation)
 
@@ -96,6 +96,8 @@ request is not listed as a job.
 | `FIREBASE_DELETE_IDENTITY` | Complete external Firebase user deletion after a local deletion. Enqueued by the deletion transaction (or crash-recovery scan) when the synchronous attempt failed. | Cron tick; also drained on request-triggered dispatch. | Small bounded batch (for example 10) within the tick budget. | Capped exponential backoff + jitter; idempotent because `user-not-found` is success and the local deletion marker is authoritative. | Lease expiry returns the job; the identity row records pending deletion. | Firebase Admin SDK. | Job waits; local access stays denied; external identity may remain up to roughly a day or longer. | Dead-letter is inspected and retried by an admin; audited. |
 | `PAYMENT_RECONCILE` | Resolve an `UNKNOWN` payment attempt by inquiry, and recover a stale undispatched `INITIATED` attempt. Enqueued by checkout T1 and by an `UNKNOWN` T2. | Cron tick; customer inquiry; request-triggered dispatch. | Bounded batch; inquiry has a timeout. | Inquiry is authoritative only on a definite result; inconclusive reschedules with backoff. Guarded transitions make replay safe. | Lease expiry re-claims; `dispatched_at` prevents charging without the dispatch marker. | Mock gateway (in-process). | Job waits; order stays `PENDING_PAYMENT`; stock held. | Inquiry stops at six attempts or 24 hours (whichever first), then audited manual review with evidence; no additional admin powers (owner, 2026-12-08). Stock is held until a proven failure (U-16 resolved). |
 | `REFUND_PROCESS` | Call the idempotent mock refund for a requested cancellation. Enqueued by the paid-cancellation request. | Cron tick; request-triggered dispatch. | Bounded batch. | Deterministic mock outcome per refund key; guarded refund/order transition; `UNKNOWN` reconciles rather than duplicating. | Lease expiry re-claims; the refund row is the durable state. | Mock gateway (in-process). | Job waits; order stays `PAID`; shipment blocked by the pending refund. | Definite failure or exhaustion needs an audited manual review; no additional admin powers (owner, 2026-12-08). |
+| `NOTIFICATION_FANOUT` | Re-resolve in-app notification recipients for a large fan-out (for example gallery-asset deletion or an all-administrator alert) and insert rows idempotently. Enqueued in the same transaction as the business change by the Notifications service. | Cron tick; request-triggered dispatch. | Bounded batch. | Unique `(recipient_kind, recipient_id, dedupe_key)` plus `ON CONFLICT DO NOTHING`; replay-safe. | Lease expiry re-claims; recipients are re-resolved from PostgreSQL on each run, so replay is safe. | None (in-app only). | Job waits; notifications are delayed, not lost. | Dead-letter is inspected and retried by an admin; audited. |
+| `NOTIFICATION_PURGE` | Delete notifications older than the current retention setting in bounded batches. Enqueued by the dispatcher schedule (or run as dispatcher housekeeping). | Cron tick. | Bounded batch. | Idempotent delete on `created_at < now() - retention_days`; safe to replay. | Lease expiry re-claims; the next run continues. | None. | Job waits; old rows persist until the next run. | Retention changes are audited in the admin settings API. |
 
 Work that stays synchronous in the request: cart mutation, checkout T1/T2,
 ordinary order transitions, inventory adjustment, account/store closure
@@ -131,14 +133,13 @@ themselves with the registry. No separate deployment, worker or runtime.
 - Weaknesses: the module can grow large if handler code is not disciplined about
   staying in its domain module; the registry contract must be explicit.
 
-**Recommendation (not an owner decision): Option B.** One Jobs module with
+**Decision (owner, 2026-12-09; U-20 resolved): Option B.** One Jobs module with
 internal services (dispatcher, handler registry, admin query/trigger service),
 handler implementations owned by their domain modules, and no separate
 deployment or worker. This matches the confirmed "custom logic in the existing
 backend" direction and keeps handlers beside the business state they guard.
 
-**Pending owner approval.** The register does not currently carry a dedicated
-ID for this structural choice; it is recorded here as pending owner approval.
+**Decision (owner, 2026-12-09; U-20 resolved).** The owner approved Option B; no further approval is pending for this structural choice.
 
 ## Administrative background-processes dashboard
 
@@ -215,9 +216,9 @@ the error column shows an error class rather than raw provider text.
 
 ## Follow-up / approval required
 
-- Approve the code-organisation recommendation (one Jobs module with internal
-  services; handlers owned by domain modules). Tracked as U-20 in
-  `docs/architecture/unresolved-decisions.md`.
+- **Resolved (owner, 2026-12-09; U-20):** code organisation is one Jobs module
+  with internal services; handlers are owned by domain modules; there is no
+  separate worker or deployment.
 - Approve the endpoint authentication details (header name, timestamp/replay
   window) and the dispatcher rate limits.
 - Decide completed-job retention, dead-letter ownership and alerting.

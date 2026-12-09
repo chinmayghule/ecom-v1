@@ -57,7 +57,8 @@ Supporting rules:
 - **Owner decision (2026-12-08):** the project does **not** implement backups,
   offsite storage, retention policies or disaster recovery. Data loss is an
   accepted risk for this portfolio project. Neon Free's 6 h PITR and single
-  manual snapshot remain the only residual protection. Monitoring and quota
+  manual snapshot are residual provider capabilities, not a project backup
+  strategy, and are not relied upon or guaranteed. Monitoring and quota
   alerting are still not designed here; their minimum shape is proposed in
   `operations-cost.md` §7.1 and §5.1.
 
@@ -98,7 +99,8 @@ Supporting rules:
   offsite copies, retention policy or disaster recovery, a lost Neon project, an
   accidental destructive migration discovered late, or corruption beyond the
   PITR window loses orders, payment ledgers and deletion records permanently.
-  Neon's 6 h PITR and single manual snapshot are the only residual protection.
+  Neon's 6 h PITR and single manual snapshot are residual provider capabilities,
+  not a project backup strategy, and are not relied upon or guaranteed.
 - Backups and DR are outside scope because this is a zero-spend portfolio
   project with no production data and no SLA: the storage, tooling, restore
   testing and operational surface would be disproportionate to the value at

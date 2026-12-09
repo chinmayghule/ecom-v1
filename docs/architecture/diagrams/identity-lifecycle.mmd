@@ -19,4 +19,4 @@ stateDiagram-v2
   RA --> RD : final active context CLOSED (both when both exist); provider cleanup pending
   RD --> [*]
   note right of RA : Either context may be absent. Customer and Merchant contexts are independent and may both be ACTIVE at once. Closing one never reopens or restores it.
-  note right of RD : Root DELETED only when the final context is CLOSED. Email is cleared locally, firebase_uid is retained until provider deletion succeeds (pending provider cleanup), and re-registration is a new identity with a new Firebase UID. There is no permanent tombstone: a temporary pending-deletion record exists only until Firebase deletion is confirmed.
+  note right of RD : Root DELETED only when the final context is CLOSED. Email is cleared locally, firebase_uid is retained until provider deletion succeeds (pending provider cleanup), and re-registration is a new identity with a new Firebase UID. There is no permanent tombstone - a temporary pending-deletion record exists only until Firebase deletion is confirmed.

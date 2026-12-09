@@ -1,6 +1,6 @@
 # Unresolved Owner Decisions
 
-**Status:** owner-decision register, companion to [`README.md`](README.md). **Date:** 2026-12-08. Most items were decided by the owner on this date and are kept below for traceability; two refinements remain (**U-19** partially resolved, **U-20** open).
+**Status:** owner-decision register, companion to [`README.md`](README.md). **Date:** 2026-12-08 (updated 2026-12-09). Every item is now decided by the owner and is kept below for traceability; **U-19** and **U-20** were resolved on 2026-12-09.
 
 This register lists genuine owner decisions or missing owner input: items where the answer changes product behaviour, security posture, legal exposure, cost or scope, and where the architecture lead cannot decide alone. Ordinary technical choices and settled decisions are not listed (see [Not unresolved](#not-unresolved)).
 
@@ -24,22 +24,25 @@ An item closes when the owner records a decision with date and rationale. It is 
 | U-16 | Inventory hold during an inconclusive payment | Resolved |
 | U-17 | Public Image Credits page | Resolved |
 | U-18 | Explicit identity provisioning and tombstone permanence | Resolved |
-| U-19 | Store-closure verification mechanism | Partially resolved |
-| U-20 | Background-jobs code organisation | Open |
+| U-19 | Store-closure verification mechanism | Resolved |
+| U-20 | Background-jobs code organisation | Resolved |
 | M4 | Cold-start recovery | Resolved |
 | M6 | Checkout concurrency | Resolved |
 | M7 | Orphan Firebase identities | Resolved |
 
 ## U-02 Administrator MFA and recovery
-**Status:** RESOLVED (owner, 2026-12-08).
+**Status:** RESOLVED (owner, 2026-12-09). The single-admin bootstrap/recovery runbook is documented; the recovery route is corrected for a single-admin arrangement.
 **Question.** Which MFA is required for administrators, and how is recovery handled?
 **Decision.**
 - Administrator authentication uses **passwordless email-link sign-in** (Firebase email-link).
 - There is **no TOTP, MFA, SMS or recovery codes**.
 - The separate admin Firebase identity and the local `AdminAccount` authorization authority are **unchanged**.
-- Recovery is a **fresh email link to the registered admin address**. If that mailbox is lost, **another active administrator provisions a replacement admin identity out-of-band**.
+- Recovery is a **fresh email link to the registered admin address**.
+- For a **single-admin arrangement**, access to that mailbox is the **authentication boundary**. If the sole administrator loses the mailbox, in-band recovery is impossible: recovery requires **out-of-band operator access** to the Firebase project owner console and the database to provision a replacement admin identity.
+- Where another active administrator exists, that administrator may provision the replacement identity out-of-band instead.
 - **Last-admin protection stays**: an administrator cannot be removed or demoted if that would leave none.
 **Why it matters.** Admin accounts act across all tenants; a single admin with no recovery path is both a compromise risk and a lockout risk.
+**Bootstrap/recovery runbook (RESOLVED, owner 2026-12-09).** The single-admin runbook is documented in [`operations-cost.md`](operations-cost.md) §10.1: the owner holds Firebase project-owner console access and database access, and a replacement `AdminAccount` (with its separate Firebase admin user) is seeded by an audited one-off procedure. The runbook does not assume that a second administrator exists.
 **Evidence (at decision time).** Firebase MFA support and Spark/Identity Platform cost were not fully confirmed in this repository.
 **Cost/complexity.** Email-link sign-in UI, a last-admin guard, and a documented out-of-band replacement procedure. No TOTP enrolment, SMS cost or recovery-code store.
 
@@ -134,7 +137,7 @@ No broad arbitrary state overrides and no unnecessary admin powers.
 ## U-14 Offsite backup destination and RPO/RTO
 **Status:** RESOLVED (owner, 2026-12-08).
 **Question.** Where do off-Neon backups go, how long are they kept, and what recovery point/time objectives (RPO/RTO) apply?
-**Decision.** **Do not implement backups, offsite storage, retention policies or disaster recovery.** Data loss is an **accepted project risk**. This is a **zero-spend portfolio project with no production data**. Neon's existing **6 h PITR plus one manual snapshot** remain the only residual protection.
+**Decision.** **Do not implement backups, offsite storage, retention policies or disaster recovery.** Data loss is an **accepted project risk**. This is a **zero-spend portfolio project with no production data**. Neon's existing **6 h PITR plus one manual snapshot** are residual provider capabilities only: they are not a project backup strategy, are not relied upon, and are not guaranteed.
 **Informational guidance only (no implementation task).** If this were a production system, reasonable strategies would include automated encrypted offsite PostgreSQL backups, a defined retention window, periodic restore testing, and written recovery procedures. No provider is chosen and **no RPO/RTO is set** by this register.
 **Why it matters.** A lost project, an accidental destructive migration discovered late, or a bug that corrupts rows beyond the PITR window would lose orders, payment ledgers and deletion records.
 **Evidence.** `operations-cost.md` §2 (6 h PITR, one snapshot), §5.1, §10 runbook; `security-reliability.md` data-loss invariant; `domain-model.md` §9 (retained business records).
@@ -183,34 +186,25 @@ No broad arbitrary state overrides and no unnecessary admin powers.
 **Note.** Legal retention is now settled by U-03: no jurisdiction-specific retention policy is required, and records are kept for referential integrity.
 
 ## U-19 Store-closure verification mechanism
-**Status:** PARTIALLY RESOLVED (owner, 2026-12-08).
+**Status:** RESOLVED (owner, 2026-12-09).
 **Question.** What explicit verification must a merchant complete before a Store is closed (`ACTIVE`/`PAUSED` → `CLOSED`, irreversible)?
-**Decision recorded.** Store closure must **not be a single-click delete**; it requires a **sophisticated explicit verification step**. Candidate mechanisms the owner suggested:
-- email OTP;
-- typing the Store name;
-- ticking consequence checkboxes.
-
-(Firebase project deletion is the inspiration.) **The exact mechanism is not chosen.**
-
-**Architecture recommendation (not a decision).** A layered flow:
-1. **fresh re-authentication** immediately before closure;
-2. **typing the exact Store name**;
-3. **consequence-acknowledgement checkboxes** covering what closure means (irreversible, no further trading, outstanding obligations remain).
-
-If the owner prefers a simpler single-factor proof, **email OTP** is the recommended alternative instead of the layered flow.
+**Decision.**
+- Store closure must **not be a single-click delete**; it requires an explicit verification step.
+- The merchant must **type the exact Store name**.
+- The merchant must **tick explicit consequence-acknowledgement checkboxes** covering what closure means: the action is irreversible, the Store can no longer trade, outstanding seller obligations must already be resolved, and the merchant keeps read-only history access.
+- The merchant must complete a **recent Firebase re-authentication** immediately before closure.
+- **No email OTP** is used.
+- The API **validates the entire proof server-side** (exact name, every required acknowledgement, fresh re-authentication) and **audits** the closure with actor, Store, prior/next state and the verification method.
 
 **Why it matters.** `CLOSED` is irreversible and ends the Store's ability to trade; an accidental click would be destructive.
-**Remaining open.** Which mechanism (or combination) to implement, and what consequences the verification must display.
-**Cost/complexity.** Modest: a confirmation flow, an OTP path if chosen, and tests for the irreversible transition.
-**Approval needed.** Owner chooses the mechanism.
+**Cost/complexity.** Modest: a confirmation flow, server-side validation, a re-authentication check and tests for the irreversible transition.
 
 ## U-20 Background-jobs code organisation
-**Status:** OPEN (owner approval needed).
+**Status:** RESOLVED (owner, 2026-12-09).
 **Question.** Should background jobs be separate modules or internal services?
-**Architecture recommendation (not a decision).** One Jobs module with internal dispatcher/handler-registry/query services, with handler implementations owned by their domain modules; **no separate deployment or worker**.
+**Decision.** One **Jobs module** containing the dispatcher, the handler registry and the query services. **Handler implementations are owned by their domain modules.** There is a **single deployable** and **no separate worker**.
 **Why it matters.** It shapes how job code is found, tested and extended, and whether the deployment grows an unnecessary worker process.
-**Evidence.** Render Free is the approved host and scheduled jobs hit the existing backend (see [Not unresolved](#not-unresolved)); the recommendation follows from keeping one deployable.
-**Approval needed.** Owner approves the recommended organisation or asks for a different split.
+**Evidence.** Render Free is the approved host and scheduled jobs hit the existing backend (see [Not unresolved](#not-unresolved)); the decision keeps one deployable.
 
 ## M4 Cold-start recovery
 **Status:** RESOLVED (owner, 2026-12-08).
@@ -241,7 +235,7 @@ If the owner prefers a simpler single-factor proof, **email OTP** is the recomme
 
 These decisions are authoritative and must not be reopened. The detailed entries above are kept for traceability.
 
-- **U-02 (2026-12-08):** Admin sign-in is passwordless email-link; no MFA/TOTP/SMS/recovery codes; separate admin Firebase identity and local `AdminAccount` authority unchanged; recovery by fresh email link or out-of-band replacement by another active admin; last-admin protection stays.
+- **U-02 (2026-12-08, runbook 2026-12-09):** Admin sign-in is passwordless email-link; no MFA/TOTP/SMS/recovery codes; separate admin Firebase identity and local `AdminAccount` authority unchanged; recovery by fresh email link; for a single admin the mailbox is the authentication boundary, and a lost sole-admin mailbox requires out-of-band operator access (Firebase project owner console + database) to provision a replacement; another active admin may do the same where one exists; last-admin protection stays. The single-admin bootstrap/recovery runbook is documented (`operations-cost.md` §10.1) with no second-admin assumption.
 - **U-03 (2026-12-08):** Personal portfolio project; no jurisdiction-specific legal-retention policy or legal-compliance implementation required; no jurisdiction or retention period invented; records retained for referential integrity; technical deletion model unchanged.
 - **U-05 (2026-12-08):** System/simulated carrier confirms delivery; customers may confirm receipt or report an issue; admin corrections require evidence and audit; merchant cannot self-declare delivery.
 - **U-06 (2026-12-08):** Minimum operational admin scope (account/identity visibility and session revocation, merchant/store/obligation visibility, product takedown, category and gallery management, order/payment/job visibility, audit history); no broad arbitrary overrides.
@@ -250,7 +244,7 @@ These decisions are authoritative and must not be reopened. The detailed entries
 - **U-09 (2026-12-08):** Email verification is required before protected account usage; public browsing remains available.
 - **U-11 (2026-12-08):** Docker PostgreSQL for local development and testing; Neon for deployed application data.
 - **U-12 (2026-12-08):** Hybrid revocation: local account-state checks on every protected request; Firebase revocation checks for admin routes and sensitive operations; fail closed when a privileged check is unavailable.
-- **U-14 (2026-12-08):** No backups, offsite storage, retention policies or disaster recovery; data loss is an accepted risk for this zero-spend portfolio project with no production data; Neon 6 h PITR plus one manual snapshot are the only residual protection; production strategies are informational only.
+- **U-14 (2026-12-08):** No backups, offsite storage, retention policies or disaster recovery; data loss is an accepted risk for this zero-spend portfolio project with no production data; Neon 6 h PITR plus one manual snapshot are residual provider capabilities only, not a backup strategy or guarantee; production strategies are informational only.
 - **U-15 (2026-12-08):** Evidence-backed audited manual payment review; no manufactured outcomes or overrides of insufficient evidence; defined success/failure evidence; unresolved messaging for customer, merchant and admin; audit actor, attempt, prior state, evidence references, disposition and timestamp.
 - **U-16 (2026-12-08):** Keep inventory held while the payment outcome is inconclusive; release only on a proven failure, never merely a timeout.
 - **U-17 (2026-12-08):** The public Image Credits page is required.
@@ -259,7 +253,10 @@ These decisions are authoritative and must not be reopened. The detailed entries
 - **M6 (2026-12-08):** `POST /api/v1/checkout` with `storeId` and idempotency key; identity only from the verified session; one atomic expiring per-Customer placement lease across Stores; lock released after durable order/payment record or definitive failure; `UNKNOWN` payment does not retain it; persisted operation state and idempotency prevent duplicates; placement, orders and payment attempts are distinct.
 - **M7 (2026-12-08):** Orphan Firebase identities may remain; no automatic deletion; authenticated deletion path for users who never completed provisioning.
 
-Refinements still pending: **U-19** (store-closure verification mechanism; requirement recorded, exact mechanism not chosen) and **U-20** (background-jobs code organisation; recommendation recorded, owner approval needed).
+- **U-19 (2026-12-09):** Store closure requires typing the exact Store name, explicit consequence-acknowledgement checkboxes and a recent Firebase re-authentication, validated server-side and audited; no email OTP.
+- **U-20 (2026-12-09):** One Jobs module (dispatcher, handler registry, query services); handlers owned by domain modules; single deployable with no separate worker.
+
+All register items are now resolved. Mechanism-level details *inside* these confirmed areas remain implementation details and are recorded in the design documents.
 
 ## Not unresolved
 Confirmed decisions that this register must not reopen:
@@ -268,11 +265,11 @@ Confirmed decisions that this register must not reopen:
 - One root identity may own a Customer Account, a Merchant Account, or both; separate context IDs share one credential.
 - Merchant Account → many Stores.
 - Store lifecycle `ACTIVE`/`PAUSED`/`CLOSED`; `CLOSED` is irreversible; `PAUSED` accepts no new orders.
-- Store closure is not a single-click delete; it requires explicit verification (the exact mechanism is U-19).
+- Store closure is not a single-click delete; it requires typing the exact Store name, explicit consequence-acknowledgement checkboxes and a recent Firebase re-authentication, validated server-side and audited (U-19 resolved; no email OTP).
 - Merchant closure requires every Store `CLOSED` and no outstanding seller obligations, with no automatic cancellation, fulfilment or refund.
 - Customer closure is blocked while outstanding orders exist; it removes the profile and address book but preserves order-owned address snapshots; the root identity is deleted only when the final context closes.
 - Administrators are an isolated privileged category: no public signup, no ordinary escalation, no shared credentials. One Firebase project with separate admin Firebase user records; local `AdminAccount` is the authority; no allowlist or custom claims.
-- Administrator sign-in is passwordless email-link; there is no TOTP/MFA/SMS/recovery codes; last-admin protection applies.
+- Administrator sign-in is passwordless email-link; there is no TOTP/MFA/SMS/recovery codes; for a single admin the registered mailbox is the authentication boundary; last-admin protection applies.
 - Phase 1.1 is excluded.
 - Money is integer paise; shipping is ₹40 flat, free at a ₹500 subtotal; totals are backend-derived.
 - Carts are authenticated-customer-only and per-Store; checkout creates one order per Store with no combined checkout or order splitting, and carts never reserve stock; checkout uses an atomic conditional stock decrement.
@@ -284,7 +281,7 @@ Confirmed decisions that this register must not reopen:
 - Session revocation is hybrid: local account-state checks on every protected request, Firebase revocation checks for admin routes and sensitive operations, fail closed when a privileged check is unavailable.
 - Render Free is the approved backend host.
 - Scheduled jobs run on cron-job.org against the existing backend with two daily requests (the second 2–5 minutes later as fallback), with PostgreSQL durable jobs; request-triggered reconciliation runs alongside scheduled recovery; exact clock times are an operational setting.
-- Backups and disaster recovery are not implemented; data loss is an accepted risk for this zero-spend portfolio project with no production data; Neon 6 h PITR plus one manual snapshot are the only residual protection.
+- Backups and disaster recovery are not implemented; data loss is an accepted risk for this zero-spend portfolio project with no production data; Neon 6 h PITR plus one manual snapshot are residual provider capabilities only, not a backup strategy or guarantee.
 - This is a personal portfolio project; no jurisdiction-specific legal retention or legal-compliance implementation is required, and records are kept only for referential integrity under the existing technical deletion model.
 
-Mechanism-level details *inside* these confirmed areas remain open above; the principle itself is settled.
+Mechanism-level details *inside* these confirmed areas were resolved above; the principle itself is settled.

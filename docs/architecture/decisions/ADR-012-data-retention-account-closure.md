@@ -32,6 +32,7 @@ Proposed retention details:
 - The pending-deletion record is temporary: it exists only while provider deletion is outstanding and is not a permanent pseudonymous tombstone. No raw subject, email or provider-revocation state is kept there (U-18 resolved).
 - Firebase Admin deletion is attempted after the local transaction commits and is retried through the durable job queue ([ADR-011](ADR-011-durable-postgres-job-queue.md)); a provider `user-not-found` is success and failure never restores local access.
 - Audit detail payloads contain no PII.
+- Notification rows are UI/operational state, not business records: they are purged under an admin-configurable retention (default 30 days, bounds 1–365, persisted in `system_settings`) and deleted when their account context closes. The purge rule is authoritative on `created_at`; this is operational retention, not a legal period ([notifications.md](../notifications.md) §3.4, [ADR-018](ADR-018-in-app-notifications.md)).
 
 ## Alternatives considered
 

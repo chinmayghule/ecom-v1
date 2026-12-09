@@ -19,7 +19,7 @@ Labels follow the architecture baseline: **[CONFIRMED]** is an owner decision or
 - Three recipient kinds: Customer, Merchant, Administrator.
 - An inbox on each surface: storefront, merchant workspace and admin console.
 - Unread/read state, mark-one/mark-all read, dismiss (optional in Stage 1), filtering and deep links.
-- Server-derived recipients, tenant isolation and a short operational retention period.
+- Server-derived recipients, tenant isolation and an admin-configurable operational retention period.
 - Principal-scoped REST operations under `/api/v1`.
 
 **Non-goals.**
@@ -32,6 +32,8 @@ Labels follow the architecture baseline: **[CONFIRMED]** is an owner decision or
 - No real-time WebSocket/SSE delivery. The inbox fetches on navigation, focus and after a mutation.
 - No long-term business-record or audit retention. `audit_events` remains the durable record of privileged actions.
 - No client-supplied recipient, recipient list or channel.
+
+**Stage 1 requirement mapping.** The canonical Stage 1 requirement IDs are defined in `.planning/REQUIREMENTS.md`: **NOTIF-01** persistent inbox, unread/read state, history, deep links, dismiss and principal-scoped API; **NOTIF-02** idempotent server-derived fan-out including the durable `NOTIFICATION_FANOUT` job; **NOTIF-03** meaningful event coverage; **NOTIF-04** shared inbox UI; **NOTIF-05** retention, purge and context closure, in-app only with no extra infrastructure. The v2 `NOTF-01`–`NOTF-03` IDs remain email/push/preferences only.
 
 ---
 
@@ -69,7 +71,6 @@ notifications
   dedupe_key      text        NOT NULL          -- deterministic, <= 255 chars
   read_at         timestamptz NULL              -- NULL = unread
   created_at      timestamptz NOT NULL default now()
-  expires_at      timestamptz NULL              -- retention deadline; NULL uses the fallback rule
   UNIQUE (recipient_kind, recipient_id, dedupe_key)
 ```
 
@@ -87,7 +88,7 @@ Constraints **[PROPOSED]**:
 
 - **[PROPOSED]** `(recipient_kind, recipient_id, created_at, id)` for the full inbox list in display order `created_at DESC, id DESC`.
 - **[PROPOSED]** Partial `(recipient_kind, recipient_id, created_at) WHERE read_at IS NULL` for the unread filter and unread count.
-- **[PROPOSED]** `(expires_at)` for the purge, and `(created_at)` for the fallback purge of rows with `expires_at IS NULL`.
+- **[PROPOSED]** `(created_at)` for the retention purge.
 - The unique `(recipient_kind, recipient_id, dedupe_key)` index serves idempotent creation and ownership lookups.
 
 The earlier `(recipient_kind, recipient_id, read_at, created_at)` shape is replaced: `read_at` before `created_at` cannot serve the full inbox ordering. Every query still constrains both `recipient_kind` and `recipient_id`; UUIDs come from three independent principal tables and are not guaranteed to be globally unique.
@@ -103,12 +104,13 @@ The earlier `(recipient_kind, recipient_id, read_at, created_at)` shape is repla
 
 ### 3.4 Not business records: retention and closure
 
-**[PROPOSED]** Notifications are feedback state, not orders, payments, refunds or audit; the owner required in-app feedback, and treating it as non-business state is the design recommendation. Retention:
+**[PROPOSED]** Notifications are feedback state, not orders, payments, refunds or audit; the owner required in-app feedback, and treating them as non-business state is the design recommendation. Retention is **owner-decided (2026-12-09)**:
 
 | Rule | Detail |
 |---|---|
-| Type policy at creation | `expires_at` is set from the notification class: **90 days** for routine order/store/product/account notices; **180 days** for financial/refund/manual-review and security notices. |
-| Purge | A daily job (through the existing dispatcher) deletes, in bounded batches: rows where `expires_at < now()`, and rows with `expires_at IS NULL` where `created_at < now() - 180 days`. |
+| Retention setting | `notifications_retention_days`, a single-row `system_settings` value seeded to **30** and bounded **1–365** (no `0` / never-purge). An administrator may change it at runtime through the admin-only settings API; every change is audited in `audit_events` with old and new values. |
+| Purge | `NOTIFICATION_PURGE` (through the existing dispatcher) deletes, in bounded batches, rows where `created_at < now() - make_interval(days => retention_days)`. The job reads the current setting at run time; an in-process cache is invalidated when the setting is updated. This is the authoritative rule. |
+| No `expires_at` | Per-row expiry is deliberately absent so there is no second source of truth; the retention setting governs every row. |
 | Customer/Merchant context closure | Delete every notification for that `(recipient_kind, recipient_id)` in the closure transaction (indexed, bounded). No anonymisation: the rows are not business history. A closed context can no longer sign in, so no unread notice should survive it. |
 | Final root identity deletion | Both contexts are already closed, so their notifications are gone. Nothing is keyed by `identity_id`. |
 | Admin account disabled/suspended | Keep the rows while the account may be reinstated; the purge rule still applies. Delete them when the `AdminAccount` row is deleted. |
@@ -141,7 +143,7 @@ UNREAD (read_at IS NULL)
    ▼
 READ (read_at set once, never cleared)
    │
-   ├── expires / purge ──► deleted
+   ├── purge ──► deleted
    └── DELETE /notifications/{id} ──► dismissed (deleted)
 
 UNREAD ── DELETE ──► dismissed (deleted)
@@ -207,6 +209,7 @@ Examples:
 - **Store, product, inventory and gallery events.** Recipient: `stores.merchant_account_id` of the affected store/product. A gallery asset may affect several merchants; fan out one row per merchant.
 - **Admin operational events.** Recipients: active `AdminAccount` rows (`status = 'ACTIVE'`). The actor is excluded. All active admins may receive operational/security notices (dead-letter, scheduler failure, review queue, admin suspension/revocation); routine destructive admin actions are audited and do not notify other admins.
 - **Admin security events.** A suspension/revocation notice is addressed to the affected `AdminAccount` even if it is now `SUSPENDED` (it is visible if reinstated) and to the remaining active admins. This is the one exception to the "active only" filter; it is still recipient-scoped and never sent to an ordinary identity.
+- **Admin provisioning.** Creating an administrator (the Firebase admin user and the `AdminAccount` row) is **audit-only**; it sends no notification (owner, 2026-12-09).
 - **Status re-check.** Recipients are resolved and checked in the creating transaction or job run. Routine notifications are not created for `CLOSED` customer/merchant contexts or non-active admins.
 - **Admin is never linked.** Admin resolution uses `admin_accounts` only. It never joins `identities` and never uses an email allowlist or a token claim.
 
@@ -228,10 +231,11 @@ Link notation: `C:` storefront, `M:` merchant workspace, `A:` admin console. Pat
 |---|---|---|---|---|---|---|
 | Customer context created | Provisioning creates `customer_accounts` | O (one welcome, low-noise) | N | N | `customer.created:customer_account:<id>:CREATED` | C:`/account` |
 | Merchant context created | Provisioning creates `merchant_accounts` | N | O (one welcome) | N | `merchant.created:merchant_account:<id>:CREATED` | M:`/workspace` |
-| Account closure blocked | Closure API returns a conflict with a reason | R | R | N | `account.closure_blocked:customer_account:<id>:<REASON_CODE>` or `account.closure_blocked:merchant_account:<id>:<REASON_CODE>` (90-day expiry, so a recurring block can notify again later) | C/M:`/account/settings` |
+| Account closure blocked | Closure API returns a conflict with a reason | R | R | N | `account.closure_blocked:customer_account:<id>:<REASON_CODE>` or `account.closure_blocked:merchant_account:<id>:<REASON_CODE>` (the global retention applies, so a recurring block can notify again later) | C/M:`/account/settings` |
 | Context closed | Customer or Merchant closure succeeds | N (cannot sign in afterwards; notifications for the context are deleted) | N (same) | O (operational summary) | `account.closed:customer_account:<id>:CLOSED` or `account.closed:merchant_account:<id>:CLOSED` | A:`/admin/accounts/<id>` |
 | Final identity deletion / provider cleanup pending | Final context closed; Firebase delete outstanding | N (cannot sign in) | N | O (operational; only if it needs attention) | `identity.deletion_pending:identity:<id>:PENDING` | A:`/admin/identities/<id>` |
-| Orphan identity deletion path completed | Cleanup job finishes an identity with no live context | N | N | O (low-noise; omit unless attention is needed) | `identity.orphan_deleted:identity:<id>:COMPLETED` | A:`/admin/identities/<id>` |
+
+**Orphan identities (M7).** A Firebase identity that never completed local provisioning is **not automatically deleted**. There is no scheduled cleanup job and no `identity.orphan_deleted` notification event. The removal path is the authenticated self-service deletion described in [ADR-004](decisions/ADR-004-local-first-identity-deletion.md), plus explicit administrator action only where a documented administrative procedure exists.
 
 ### 6.2 Stores
 
@@ -271,8 +275,8 @@ Gallery entries are **deleted, not archived** (owner, 2026-12-08). A deleted ima
 | Manual review started | Inquiry cap reached | O (we are checking) | O | R (review queue) | `payment.review.started:payment_attempt:<id>:REVIEW_STARTED` | A:`/admin/payments/<attempt_id>` |
 | Manual review resolved | Admin records an outcome | R | R | N (actor; no admin notice) | `payment.review.resolved:payment_attempt:<id>:<OUTCOME>` | C:`/orders/<id>`; M:`/workspace/orders/<id>`; A:`/admin/payments/<attempt_id>` |
 | Order shipped | Merchant marks shipped | R | O (self) | N | `order.shipped:order:<id>:SHIPPED` | C:`/orders/<id>`; M:`/workspace/orders/<id>` |
-| Order delivered | Merchant/admin marks delivered | R | O | N | `order.delivered:order:<id>:DELIVERED` | C:`/orders/<id>`; M:`/workspace/orders/<id>` |
-| Delivery attempt failed | Merchant records a failed delivery attempt (only if attempts are modelled) | O (action may be needed) | O | N | `order.delivery_attempt_failed:order:<id>:<ATTEMPT_NO>` | C:`/orders/<id>`; M:`/workspace/orders/<id>` |
+| Order delivered | System/simulated carrier records delivery (customer may confirm receipt or report an issue; admin corrections require evidence) | R | O | N | `order.delivered:order:<id>:DELIVERED` | C:`/orders/<id>`; M:`/workspace/orders/<id>` |
+| Delivery attempt failed | Carrier/system records a failed delivery attempt (only if attempts are modelled) | O (action may be needed) | O | N | `order.delivery_attempt_failed:order:<id>:<ATTEMPT_NO>` | C:`/orders/<id>`; M:`/workspace/orders/<id>` |
 | Return requested | Customer requests a return after delivery (manual handling; no automatic refund) | O (acknowledgement) | O | O | `order.return_requested:order:<id>:REQUESTED` | C:`/orders/<id>`; M:`/workspace/orders/<id>`; A:`/admin/orders/<id>` |
 | Return received | Merchant/admin records receipt of returned goods | O | O | O | `order.return_received:order:<id>:RECEIVED` | C:`/orders/<id>`; M:`/workspace/orders/<id>`; A:`/admin/orders/<id>` |
 | Overdue delivery | Expected delivery date passed without delivery | N (no ETA field in the current model) | N (same) | N | `order.delivery_overdue:order:<id>:<YYYYMMDD>` | C/M order |
@@ -317,6 +321,7 @@ These are deliberately silent. The list prevents "notify everything" drift:
 - A payment attempt's intermediate `INITIATED → PENDING` dispatch marker.
 - Job success, routine lease reaping and routine reconciliation with no user-visible outcome.
 - Marketing, recommendations or "someone viewed your product".
+- **Administrator provisioning** (creating the Firebase admin user or the `AdminAccount` row): audit-only, no notification (owner, 2026-12-09).
 
 ### 6.7 Missing feedback cases found
 
@@ -339,6 +344,7 @@ The matrix adds cases the current baseline does not communicate at all:
 
 | Responsibility | Detail |
 |---|---|
+| Routes | Storefront and merchant workspace: `/notifications`; admin console: `/admin/notifications` (owner, 2026-12-09). Sub-routes may be finalised in the Phase 5/6 plans. |
 | Unread badge | Count from `GET /api/v1/notifications/unread-count`; refreshed on app-shell load, route change, window focus and after any read/dismiss mutation. Without push it may be stale between refreshes; a bounded poll (for example 60 s while the tab is visible) or a manual refresh is optional. No background push. |
 | Inbox list | Newest first, paginated. Shows title, short body, relative time, unread indicator and type. |
 | Filters | `unreadOnly` and `type` in Stage 1. Changing a filter resets the cursor. No saved preferences. |
@@ -368,7 +374,14 @@ The admin console uses the same component with admin routes. It must not reuse a
 | `POST` | `/api/v1/notifications/read-all` | empty body | `{ updated: number }` | Sets `read_at` on all unread rows for the principal. |
 | `DELETE` | `/api/v1/notifications/{id}` | — | `204` | Optional in Stage 1; required if the inbox exposes dismiss. Foreign/absent id → `404`. |
 
-`Notification` response fields: `id`, `type`, `title`, `body`, `resourceType`, `resourceId`, `linkPath`, `readAt`, `createdAt`, `expiresAt`. The response never includes `recipient_kind`, `recipient_id` or `dedupe_key`.
+`Notification` response fields: `id`, `type`, `title`, `body`, `resourceType`, `resourceId`, `linkPath`, `readAt`, `createdAt`. The response never includes `recipient_kind`, `recipient_id` or `dedupe_key`.
+
+Administrator-only retention settings (separate from the inbox operations above):
+
+| Method | Path | Request | Response | Notes |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/settings` | — | `{ notificationsRetentionDays: number }` | Admin principal only. |
+| `PATCH` | `/api/v1/admin/settings` | `{ notificationsRetentionDays: number }` | `{ notificationsRetentionDays: number }` | Integer **1–365**; `422` outside the bounds (`0` is invalid: there is no never-purge mode). Every change is written to `audit_events` with the old and new values, and invalidates the purge cache. |
 
 Errors follow the API's sanitized envelope: `401` unauthenticated; `403` only when the shared auth guard denies the authenticated principal's account context (for example suspended or closed) on this known route — never for another principal's notification id; `404` foreign or absent notification; `422` invalid filter, `type` or cursor; `429` rate-limited, with `Retry-After`. Reads are rate-limited per principal.
 
@@ -403,16 +416,13 @@ Filters and cursor: `cursor` is opaque and bound to the filter set (`unreadOnly`
 
 ## 10. Reconciliation with the existing architecture and domain model
 
-Most cross-document work is already reflected elsewhere: this document exists, `domain-model.md` has the notification entity, `system-architecture.md` has the Notifications module, `flows.md` §14 covers the flow, and `requirements-traceability.md` and `README.md` are updated.
+Most cross-document work is already reflected elsewhere: this document exists, `domain-model.md` has the notification entity with the canonical index shape, `system-architecture.md` has the Notifications module and the `NOTIFICATION_FANOUT` job, `flows.md` §14 covers the flow, and `README.md` is updated. `security-reliability.md` §3.10, `operations-cost.md` §4.3 and the ADR-018 row in `decisions/README.md` are also reconciled.
+
+Reconciled: `.planning/REQUIREMENTS.md` now defines `NOTIF-01`–`NOTIF-05` (with `NOTF-01`–`NOTF-03` kept as v2 email/push/preferences) and the out-of-scope email row is narrowed. The ERD is maintained with the other diagram sources.
 
 Still outstanding:
 
-1. **`docs/architecture/diagrams/erd.mmd`** (and re-render `erd.svg` when an approved renderer exists): add `notifications` with dashed/non-FK links to the three principal tables and soft resource references.
-2. **`.planning/REQUIREMENTS.md`**: keep `NOTF-01`–`NOTF-03` as v2; add the owner-required in-app notification requirement(s) to the active group; narrow the out-of-scope "Transactional email notifications" row to email only.
-3. **`docs/architecture/security-reliability.md`**: add notification authorization, no-leakage, rate-limit and retention notes; optionally a threat row for cross-principal access.
-4. **`docs/architecture/operations-cost.md`**: note that the inbox adds no service or provider (a bounded table, purge job and admin alerts); update the dead-letter/notification line if it assumes email/webhook.
-5. **`docs/architecture/decisions/README.md`**: add the ADR-018 row with its status.
-6. **Implementation follow-ups (not documentation):** add the endpoints to the OpenAPI contract, the generated client, the three inbox routes and the `NOTIFICATION_FANOUT` job handler.
+1. **Implementation follow-ups (not documentation):** add the inbox and admin-settings endpoints to the OpenAPI contract, the generated client, the three inbox routes (`/notifications` on the storefront and merchant surfaces, `/admin/notifications` in the admin console) and the `NOTIFICATION_FANOUT` / `NOTIFICATION_PURGE` job handlers.
 
 ---
 
@@ -420,6 +430,6 @@ Still outstanding:
 
 | Point | Status / recommendation |
 |---|---|
-| Retention periods (90/180 days) and purge cadence | [PROPOSED]; approve. Not a legal period. |
+| Retention period and purge cadence | **[RESOLVED owner, 2026-12-09]:** 30-day default, admin-configurable 1–365 at runtime, persisted in `system_settings`, audited, purged on `created_at`; no `expires_at`. Not a legal period. |
 | Welcome notifications | [PROPOSED] optional and low-noise; drop them if they feel like filler. |
-| Exact inbox routes and `link_path` allowlist per surface | [PROPOSED]; settle during implementation. |
+| Exact inbox routes and `link_path` allowlist per surface | **[RESOLVED owner, 2026-12-09]:** `/notifications` on the storefront and merchant surfaces, `/admin/notifications` in the admin console; sub-routes and the `link_path` allowlist may be finalised in the Phase 5/6 plans. |

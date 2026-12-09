@@ -1,6 +1,6 @@
 # ADR-018: In-App Notifications for Customers, Merchants and Administrators
 
-- **Status:** Confirmed capability and channel constraint (owner, 2026-12-08) / Proposed design details
+- **Status:** Confirmed capability, channel constraint, retention setting and inbox routes (owner, 2026-12-08/09) / Proposed design details
 - **Date:** 2026-12-08
 - **Decision owner:** project owner (capability, channel constraint) / architecture baseline (design details)
 
@@ -35,12 +35,17 @@ Gallery entries are **deleted, not archived** (owner, 2026-12-08). A deleted ima
 
 6. **[PROPOSED]** A `Notifications` API module owns one `notifications` table, the recipient-scoped read API, read/dismiss state, and the fan-out handler. Business modules call its service; they do not write the table directly. It is not a generic event bus.
 7. **[PROPOSED]** Each row is addressed by `(recipient_kind, recipient_id)` where `recipient_kind` is `CUSTOMER`, `MERCHANT` or `ADMIN` and `recipient_id` is the local UUID of the corresponding principal table. `AdminAccount` is a separate principal with no identity link, so admin notifications never resolve through an ordinary identity. There is no polymorphic foreign key; recipient validity is enforced by the service that derives it.
-8. **[PROPOSED]** The table carries `type`, `title`, `body`, optional `resource_type`/`resource_id`, `link_path`, `dedupe_key`, `read_at`, `created_at` and `expires_at`. A unique constraint on `(recipient_kind, recipient_id, dedupe_key)` makes creation idempotent. The full shape, retention and matrix are in [`../notifications.md`](../notifications.md).
+8. **[PROPOSED]** The table carries `type`, `title`, `body`, optional `resource_type`/`resource_id`, `link_path`, `dedupe_key`, `read_at` and `created_at`. A unique constraint on `(recipient_kind, recipient_id, dedupe_key)` makes creation idempotent. There is no per-row `expires_at`: a single global retention setting is the only source of truth. The full shape, retention and matrix are in [`../notifications.md`](../notifications.md).
 9. **[PROPOSED]** For small fan-out the notification row is written in the **same transaction** as the business change. For larger fan-out (for example a gallery asset referenced by many merchants, or an all-administrator operational alert) the business transaction writes a durable `NOTIFICATION_FANOUT` job; the worker re-resolves recipients from the database and inserts rows idempotently with `ON CONFLICT DO NOTHING`.
 10. **[PROPOSED]** Delivery means the row becomes visible to its recipient through the read API. There is no push. Read state is `UNREAD` (`read_at IS NULL`) → `READ` (`read_at` set once); dismiss deletes the row.
 11. **[PROPOSED]** The API exposes principal-scoped REST operations under `/api/v1`: list, unread count, mark one read, mark all read, and optional dismiss. There is no recipient parameter. Administrators use the same endpoints with an admin principal.
 12. **[PROPOSED]** Each surface (storefront, merchant workspace, admin console) uses one shared inbox component: unread badge, list/filter, deep links, mark one/all read and dismiss. Stage 1 has no notification preferences beyond read/dismiss.
-13. **[PROPOSED]** Notifications are UI/operational state, not business records: they have no foreign keys into business history, are purged after a short retention period, and are deleted when their account context closes. Audit records remain the durable record of privileged actions.
+13. **[PROPOSED]** Notifications are UI/operational state, not business records: they have no foreign keys into business history, are purged under the admin-configurable retention (§14), and are deleted when their account context closes. Audit records remain the durable record of privileged actions.
+
+### Confirmed owner refinements (2026-12-09)
+
+14. **[CONFIRMED owner, 2026-12-09]** Retention is **30 days by default**, **configurable at runtime by an administrator**, and persisted in the database: a single-row `system_settings` table with `notifications_retention_days` seeded to 30, constrained to **1–365**. There is no "never purge" (`0`) value. The admin-only `GET`/`PATCH` settings API is validated, and every change is audited in `audit_events` with the old and new values. The purge job reads the current value (an in-process cache is invalidated on update) and deletes rows where `created_at < now() - retention_days`; `expires_at` is not used, so there is no second source of truth.
+15. **[CONFIRMED owner, 2026-12-09]** Inbox routes are `/notifications` on the storefront and merchant surfaces and `/admin/notifications` in the admin console. Exact sub-routes may be finalised in the Phase 5/6 plans.
 
 ## Alternatives considered
 
@@ -61,7 +66,7 @@ Gallery entries are **deleted, not archived** (owner, 2026-12-08). A deleted ima
 - In-app only means users who never sign in do not learn about events. That is accepted under the owner's channel constraint; the inbox is still the authoritative feedback surface.
 - Dedupe keys become a compatibility surface. A changed key format can recreate historical notices; keys are therefore derived from stable event, aggregate and state/version values, never random values or timestamps.
 - Administrators are a separate principal, so the admin inbox is isolated from customer and merchant inboxes. Operational alerts may need to fan out to every active administrator; dedupe is per recipient and the actor may be excluded.
-- Retention is an operational choice, not a legal period. No legal retention claim is made, consistent with [ADR-012](ADR-012-data-retention-account-closure.md).
+- Retention is an operational choice, not a legal period: a 30-day default, admin-configurable within 1–365 days and persisted in `system_settings`. No legal retention claim is made, consistent with [ADR-012](ADR-012-data-retention-account-closure.md).
 - Cross-document updates are required before the baseline is internally consistent; they are listed in [`../notifications.md`](../notifications.md) §10 and deliberately not made here.
 
 ## Evidence
@@ -77,7 +82,7 @@ Gallery entries are **deleted, not archived** (owner, 2026-12-08). A deleted ima
 
 ## Follow-up / approval required
 
-- Approve the exact retention periods and purge cadence in [`../notifications.md`](../notifications.md) §3.
+- **Resolved (owner, 2026-12-09):** retention is a 30-day default, admin-configurable at runtime within 1–365 days, persisted in `system_settings`, and purged on `created_at` (no `expires_at`).
 - Confirm the merchant-facing copy and affected-product count for the gallery-deletion notification.
 - Confirm whether operational admin alerts go to all active administrators or a narrower role set.
-- Complete the cross-document updates listed in [`../notifications.md`](../notifications.md) §10, then add the notification endpoints to the OpenAPI contract and the inbox routes to each web surface.
+- Complete the cross-document updates listed in [`../notifications.md`](../notifications.md) §10, then add the notification endpoints to the OpenAPI contract and the inbox routes (`/notifications`, `/admin/notifications`) to each web surface.

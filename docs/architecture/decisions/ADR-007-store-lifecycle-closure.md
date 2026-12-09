@@ -1,7 +1,6 @@
 # ADR-007: Store Lifecycle and Merchant Closure
 
-- **Status:** Confirmed rules; proposed details (one open refinement: the
-  closure-verification mechanism)
+- **Status:** Confirmed rules (including the owner-resolved closure-verification mechanism)
 - **Date:** 2026-12-05 (corrected 2026-12-06; verification requirement added
   2026-12-08)
 - **Decision owner:** project owner
@@ -49,11 +48,12 @@ Confirmed rules:
     access to a `CLOSED` store is **read-only history**: it may view orders but
     cannot complete orders, issue refunds or make new sales.
 13. **Store closure is not a single-click delete.** Closing requires an explicit,
-    sophisticated verification step (owner, 2026-12-08). The exact mechanism is
-    not yet chosen; it is an open refinement (see below). The owner suggested
-    three candidate mechanisms: email OTP, typing the exact Store name (as with
-    Firebase project deletion), and ticking consequence-acknowledgement
-    checkboxes (also Firebase-inspired).
+    multi-step verification (owner, 2026-12-09; U-19 resolved): the merchant types
+    the **exact Store name**, ticks **explicit consequence-acknowledgement
+    checkboxes** (irreversible, no further trading, obligations already resolved,
+    read-only history retained) and completes a **recent Firebase
+    re-authentication**. The API validates the whole proof server-side and audits
+    the closure. **No email OTP is used.**
 
 Proposed details (not confirmed):
 
@@ -65,11 +65,10 @@ Proposed details (not confirmed):
   outstanding, no completion or refund work remains after closure.
 - Store state transitions are audited with actor, prior state, next state and a
   non-PII reason.
-- **Closure-verification mechanism [PROPOSED] / open refinement.** Recommended
-  layered mechanism: fresh re-authentication, typing the exact Store name, and
-  ticking consequence-acknowledgement checkboxes. Email OTP is a viable
-  alternative for the re-authentication step. This is a recommendation, not an
-  approved decision; the owner must choose the exact mechanism.
+- **Closure-verification mechanism [CONFIRMED, owner 2026-12-09].** Type the
+  exact Store name, tick every consequence-acknowledgement checkbox and complete
+  a recent Firebase re-authentication. The API validates the proof server-side
+  and writes an audit record; email OTP is not used.
 
 ## Alternatives considered
 
@@ -108,8 +107,7 @@ Proposed details (not confirmed):
 ## Follow-up / approval required
 
 None for the lifecycle rules; they are confirmed. The closure-verification
-mechanism is an open refinement: the owner must choose between the layered
-mechanism (fresh re-authentication + exact Store-name entry + consequence
-checkboxes) and email OTP (or a combination). The proposed closure
-authorization, read-only-history details and audit fields still need owner
-approval.
+mechanism is now confirmed (U-19 resolved, 2026-12-09): exact Store-name entry,
+consequence checkboxes and recent Firebase re-authentication, validated
+server-side and audited; no email OTP. The proposed closure authorization,
+read-only-history details and audit fields still need owner approval.

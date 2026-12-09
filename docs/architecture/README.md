@@ -1,7 +1,7 @@
 # ecom-v1 Architecture Baseline
 
-**Status:** proposed for owner review. This baseline is not approved, and no Phase 1 conformity audit or implementation planning has started.
-**Date:** 2026-12-05
+**Status:** owner-approved architecture baseline (owner, 2026-12-08). Items still labelled **[PROPOSED]** are open design details; **[UNRESOLVED]** owner decisions are tracked in [`unresolved-decisions.md`](unresolved-decisions.md). No Phase 1 conformity audit or implementation plan is part of this baseline; the audit is Workstream A of Phase 1.2.
+**Date:** 2026-12-05 (owner-approved 2026-12-08)
 **Scope:** architecture discovery for the complete marketplace-lite application. No application code, schema, migration, dependency or deployment change is part of this baseline.
 
 ## How to read this baseline
@@ -27,7 +27,7 @@ The repository is the source of truth for what exists. This baseline describes t
 ## Confirmed direction
 
 - **[CONFIRMED]** Firebase Authentication is the identity provider, starting with email/password. Neon PostgreSQL is the sole primary application database for deployed data; Docker PostgreSQL is approved for local development and testing (owner, 2026-12-08). Firestore is not used, and there is no dual-write between application databases.
-- **[CONFIRMED]** There is one Firebase project. Administrators have separate Firebase user records and local `AdminAccount` authority; there is no email allowlist and no claims-based authority. Administrator sign-in is passwordless email-link, with no TOTP, MFA, SMS or recovery codes, and last-admin protection applies; recovery is a fresh email link or out-of-band replacement by another active administrator (owner, 2026-12-08; U-02 resolved). Administrators remain a separate privileged category: no public signup, no ordinary-user escalation, no shared credentials, isolated from customer and merchant flows.
+- **[CONFIRMED]** There is one Firebase project. Administrators have separate Firebase user records and local `AdminAccount` authority; there is no email allowlist and no claims-based authority. Administrator sign-in is passwordless email-link, with no TOTP, MFA, SMS or recovery codes, and last-admin protection applies. Recovery is a fresh email link. For a single-admin arrangement the registered admin mailbox is the authentication boundary; if the sole administrator loses it, recovery requires out-of-band operator access to the Firebase project owner console and the database to provision a replacement admin identity. Where another active administrator exists, that administrator may provision the replacement instead (owner, 2026-12-08; U-02 resolved). Administrators remain a separate privileged category: no public signup, no ordinary-user escalation, no shared credentials, isolated from customer and merchant flows.
 - **[CONFIRMED]** One root identity may own a Customer Account, a Merchant Account, or both. These are separate account contexts with separate account IDs, not separate credentials. A closed context is never reused: a new context gets a new ID.
 - **[CONFIRMED]** A Merchant Account may own multiple Stores. A Store moves `ACTIVE → PAUSED → CLOSED` only, and `PAUSED → ACTIVE`; there is no direct `ACTIVE → CLOSED`. `CLOSED` is irreversible. A `PAUSED` Store accepts no new orders but its obligations remain resolvable. A Store cannot close while obligations are outstanding. Merchant Account closure requires every Store to be `CLOSED` and no obligations to remain, and performs no automatic cancellation, fulfilment or refund.
 - **[CONFIRMED]** Customer Account closure is blocked while outstanding orders exist. It removes the Customer profile and address book but preserves order-owned delivery-address snapshots. Closing a context does not delete the root identity while another context remains. Closing the final context deletes the root Firebase identity. A later registration is a new lifecycle with a new identity and must not be reconnected by email.
@@ -43,8 +43,8 @@ The repository is the source of truth for what exists. This baseline describes t
 - **[CONFIRMED]** The frontend UI stack is approved: Vercel Labs UI SDK and shadcn/ui are distinct approved tools, and the Google Chrome Modern Web Guidance skill is approved.
 - **[CONFIRMED]** The dependency and supply-chain policy is approved as a starting direction: minimise dependencies, commit a lockfile, require a 7-day release age with security exceptions, forbid unapproved lifecycle scripts, check provenance and vulnerabilities, use isolated installs, and never run unreviewed `npx latest`. Node 24.22.2, npm 12.2.3 and pnpm 11.5.2 are the recorded toolchain versions. A Mermaid renderer must be pinned, security-reviewed and used only in an isolated diagram-generation environment, never as a runtime dependency (owner, 2026-12-08; ADR-016).
 - **[CONFIRMED]** Versioning is per component: backend and frontend each follow independent Semantic Versioning, the API contract is versioned in the URL at `/api/v1`, the database schema version is the Prisma migration history, and releases are Git tags. There is no project-wide version counter (owner, 2026-12-08; ADR-017).
-- **[CONFIRMED]** In-app notifications are in scope for Customers, Merchants and Administrators: in-app only, with no email, SMS, push or third-party provider (Firebase authentication emails are the only email), server-derived recipients, retry deduplication, and unread/read history with links to the relevant record (owner, 2026-12-08; ADR-018).
-- **[CONFIRMED]** Backups and disaster recovery are explicitly out of scope: data loss is an accepted risk for this zero-spend portfolio project, and Neon's PITR window plus one manual snapshot are the only residual protection (owner, 2026-12-08; U-14 resolved).
+- **[CONFIRMED]** In-app notifications are in scope for Customers, Merchants and Administrators: in-app only, with no email, SMS, push or third-party provider (Firebase authentication emails are the only email), server-derived recipients, retry deduplication, and unread/read history with links to the relevant record (owner, 2026-12-08; ADR-018). Retention is a 30-day default, admin-configurable at runtime within 1–365 days, persisted in `system_settings` and audited (owner, 2026-12-09).
+- **[CONFIRMED]** Backups and disaster recovery are explicitly out of scope: data loss is an accepted risk for this zero-spend portfolio project. Neon's PITR window and one manual snapshot are residual provider capabilities only, not a backup strategy or guarantee (owner, 2026-12-08; U-14 resolved).
 - **[CONFIRMED]** Order delivery is recorded by the system from a carrier delivery event. Merchants cannot self-declare delivery, customers may confirm receipt or report an issue, and administrator corrections require evidence and an audit record (owner, 2026-12-08; U-05 resolved; ADR-019).
 
 ## Proposed architecture at a glance
@@ -95,7 +95,7 @@ Key invariants:
 
 | # | Discrepancy | Current evidence | Baseline treatment |
 |---|---|---|---|
-| D1 | Phase 1 uses Clerk, not Firebase | `apps/api` depends on `@clerk/backend`; schema has `clerk_subject`; `docs/identity/clerk-integration.md` | Follow Firebase for the target. Record as a Phase 1 conformity deviation; do not modify code now. |
+| D1 | Phase 1 uses Clerk, not Firebase | `apps/api` depends on `@clerk/backend`; schema has `clerk_subject`; `docs/identity/clerk-integration.md` | Follow Firebase for the target. The identity deviation is reconciled in Phase 1.2 (Workstream A audit, Workstream B migration); do not modify code in this docs pass. |
 | D2 | Requirements describe a single store per merchant | `MERC-01`/`MERC-02` use "their store"; current `Store.ownerUserId` has no merchant-account layer | Settled: a Merchant Account owns many Stores, and shopping/orders are per Store. Target uses Merchant Account → many Stores. |
 | D3 | Requirements grant admin by email allowlist | `AUTH-05`, `ADMIN_EMAILS` bootstrap in Phase 1 docs | Settled: one Firebase project, separate admin Firebase user records and local `AdminAccount` authority; no allowlist and no claims authority. |
 | D4 | Current deletion is user-level, not account-context-level | `DELETE /users/me` closes a User; `UserCapability` is additive | Target separates Customer and Merchant contexts and deletes the root identity only when the final context closes; a new context gets a new ID and is not reconnected by email. |
@@ -123,27 +123,27 @@ Decision reference: [`ADR-014`](decisions/ADR-014-product-catalogue-and-media.md
 
 ## Diagram index
 
-> **STALE SVGs.** The Mermaid renderer policy is approved (pinned,
-> security-reviewed, isolated, and not a runtime dependency), but no renderer
-> has been selected, installed or verified in this round. The `.mmd` sources
-> were corrected and the SVG files were not re-rendered, so every SVG link below
-> still shows a superseded design and is **not** a render of the current source.
-> The `.mmd` source is authoritative until the diagrams are re-rendered.
+> **SVGs in sync.** The Mermaid renderer policy is approved (pinned,
+> security-reviewed, isolated, and not a runtime dependency). All 12 SVGs have
+> been regenerated from the current `.mmd` sources, so every rendered link below
+> matches its source. Re-render whenever a source changes. Rendered with
+> `@mermaid-js/mermaid-cli` 12.2.0 (Mermaid 12.2.x) in an isolated local
+> environment, never as a runtime dependency.
 
-| Diagram | Source | Rendered (STALE) |
+| Diagram | Source | Rendered |
 |---|---|---|
-| System context | [`diagrams/system-context.mmd`](diagrams/system-context.mmd) | STALE: [`SVG`](diagrams/system-context.svg) |
-| Containers | [`diagrams/container-architecture.mmd`](diagrams/container-architecture.mmd) | STALE: [`SVG`](diagrams/container-architecture.svg) |
-| Entity relationships | [`diagrams/erd.mmd`](diagrams/erd.mmd) | STALE: [`SVG`](diagrams/erd.svg) |
-| Identity lifecycle | [`diagrams/identity-lifecycle.mmd`](diagrams/identity-lifecycle.mmd) | STALE: [`SVG`](diagrams/identity-lifecycle.svg) |
-| Store lifecycle | [`diagrams/store-lifecycle.mmd`](diagrams/store-lifecycle.mmd) | STALE: [`SVG`](diagrams/store-lifecycle.svg) |
-| Order states | [`diagrams/order-state.mmd`](diagrams/order-state.mmd) | STALE: [`SVG`](diagrams/order-state.svg) |
-| Payment attempt states | [`diagrams/payment-attempt-state.mmd`](diagrams/payment-attempt-state.mmd) | STALE: [`SVG`](diagrams/payment-attempt-state.svg) |
-| Registration and login | [`diagrams/flow-registration-login.mmd`](diagrams/flow-registration-login.mmd) | STALE: [`SVG`](diagrams/flow-registration-login.svg) |
-| Checkout success | [`diagrams/flow-checkout-success.mmd`](diagrams/flow-checkout-success.mmd) | STALE: [`SVG`](diagrams/flow-checkout-success.svg) |
-| Payment unknown | [`diagrams/flow-payment-unknown.mmd`](diagrams/flow-payment-unknown.mmd) | STALE: [`SVG`](diagrams/flow-payment-unknown.svg) |
-| Account closure | [`diagrams/flow-account-closure.mmd`](diagrams/flow-account-closure.mmd) | STALE: [`SVG`](diagrams/flow-account-closure.svg) |
-| Background jobs | [`diagrams/flow-background-jobs.mmd`](diagrams/flow-background-jobs.mmd) | STALE: [`SVG`](diagrams/flow-background-jobs.svg) |
+| System context | [`diagrams/system-context.mmd`](diagrams/system-context.mmd) | [`SVG`](diagrams/system-context.svg) |
+| Containers | [`diagrams/container-architecture.mmd`](diagrams/container-architecture.mmd) | [`SVG`](diagrams/container-architecture.svg) |
+| Entity relationships | [`diagrams/erd.mmd`](diagrams/erd.mmd) | [`SVG`](diagrams/erd.svg) |
+| Identity lifecycle | [`diagrams/identity-lifecycle.mmd`](diagrams/identity-lifecycle.mmd) | [`SVG`](diagrams/identity-lifecycle.svg) |
+| Store lifecycle | [`diagrams/store-lifecycle.mmd`](diagrams/store-lifecycle.mmd) | [`SVG`](diagrams/store-lifecycle.svg) |
+| Order states | [`diagrams/order-state.mmd`](diagrams/order-state.mmd) | [`SVG`](diagrams/order-state.svg) |
+| Payment attempt states | [`diagrams/payment-attempt-state.mmd`](diagrams/payment-attempt-state.mmd) | [`SVG`](diagrams/payment-attempt-state.svg) |
+| Registration and login | [`diagrams/flow-registration-login.mmd`](diagrams/flow-registration-login.mmd) | [`SVG`](diagrams/flow-registration-login.svg) |
+| Checkout success | [`diagrams/flow-checkout-success.mmd`](diagrams/flow-checkout-success.mmd) | [`SVG`](diagrams/flow-checkout-success.svg) |
+| Payment unknown | [`diagrams/flow-payment-unknown.mmd`](diagrams/flow-payment-unknown.mmd) | [`SVG`](diagrams/flow-payment-unknown.svg) |
+| Account closure | [`diagrams/flow-account-closure.mmd`](diagrams/flow-account-closure.mmd) | [`SVG`](diagrams/flow-account-closure.svg) |
+| Background jobs | [`diagrams/flow-background-jobs.mmd`](diagrams/flow-background-jobs.mmd) | [`SVG`](diagrams/flow-background-jobs.svg) |
 
 ## External evidence
 

@@ -13,7 +13,7 @@ sequenceDiagram
     A-->>W: 409 with actionable reasons
   else no outstanding orders
     alt final active context
-      A->>D: T: customer CLOSED, delete addresses and cart, audit, set temporary pending-deletion record (no permanent tombstone; kept only until provider deletion is confirmed), enqueue durable FIREBASE_DELETE_IDENTITY fallback (identity_id)
+      A->>D: T: customer CLOSED, delete addresses and cart, audit, set temporary pending-deletion record (no permanent tombstone, kept only until provider deletion is confirmed), enqueue durable FIREBASE_DELETE_IDENTITY fallback (identity_id)
       D-->>A: commit
       Note over A,D: Local authorization denies immediately, even while an old Firebase token is still valid. Access stays denied while provider deletion is pending.
       A->>F: Synchronous deleteUser(uid) attempt with limited retries
@@ -21,7 +21,7 @@ sequenceDiagram
         A->>D: Clear pending marker and firebase_uid, complete fallback job, audit
         A-->>W: 204 closed
       else retries exhausted or request crashed
-        A-->>W: 204 closed locally; provider cleanup pending
+        A-->>W: 204 closed locally, provider cleanup pending
         Note over A,J: The durable fallback job recovers after a crash and runs if the synchronous attempt failed.
         J->>D: Claim FIREBASE_DELETE_IDENTITY
         J->>F: deleteUser(uid from identity row)
@@ -36,13 +36,13 @@ sequenceDiagram
     else another context remains
       A->>D: T: customer context CLOSED, delete addresses and cart, audit
       D-->>A: commit
-      A-->>W: 204 customer context closed; root identity kept
+      A-->>W: 204 customer context closed, root identity kept
     end
   end
   alt identity has no completed context (M7)
     U->>W: Delete identity
     W->>A: DELETE /me/identity
-    A->>D: Verify no completed context; set pending-deletion record; enqueue FIREBASE_DELETE_IDENTITY
+    A->>D: Verify no completed context, set pending-deletion record, enqueue FIREBASE_DELETE_IDENTITY
     A-->>W: 204 local identity deleted
     Note over A,F: Orphan Firebase identities may remain and are not auto-swept.
   end

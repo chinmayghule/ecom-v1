@@ -17,17 +17,17 @@ sequenceDiagram
     A-->>W: Root identity and active contexts
   else identity not provisioned
     A-->>W: No local identity
-    W->>A: Explicit provisioning request (owner-approved; fail-closed)
+    W->>A: Explicit provisioning request (owner-approved, fail-closed)
     A->>F: Verify Firebase user exists (Admin SDK)
     F-->>A: user exists
-    A->>D: Check pending-deletion record; create identity only (no context)
+    A->>D: Check pending-deletion record, create identity only (no context)
     A-->>W: Root identity
   end
   alt no active context
     W->>A: Explicit onboarding: create account / start selling (display name)
     A-->>W: New context
   end
-  Note over W,A: A root identity may exist with no context and may still browse public pages. An orphan Firebase identity is not auto-deleted; an authenticated deletion path exists.
+  Note over W,A: A root identity may exist with no context and may still browse public pages. An orphan Firebase identity is not auto-deleted, an authenticated deletion path exists.
   alt customer only
     W->>U: Redirect to returnTo or storefront
   else merchant only

@@ -1,6 +1,6 @@
 # Domain Model
 
-**Status:** proposed for owner review. Not approved.
+**Status:** owner-approved architecture baseline (owner, 2026-12-08); field-level details labelled [PROPOSED] remain open.
 **Date:** 2026-12-05
 **Scope:** target logical data model for ecom-v1. This document does not define Prisma schema, migrations or deployment changes.
 
@@ -176,18 +176,21 @@ Shipping is charged per store order: ₹40, free when that order's subtotal is �
 | Entity | Purpose | Key fields | Constraints / indexes | Lifecycle | Owner |
 |---|---|---|---|---|---|
 | `jobs` | Durable work queue and transactional outbox. | `id`, `type`, `idempotency_key`, `payload` (local IDs only), `correlation_id`, `status`, `attempts`, `max_attempts`, `run_at`, `lease_expires_at`, `locked_by`, `last_error`, `created_at`, `updated_at`, `completed_at` | Unique `(type, idempotency_key)`; index `(status, run_at)`, `(correlation_id)` | See §6 | Platform |
+| `system_settings` | Single-row runtime configuration. | `id` smallint PK, `notifications_retention_days` int NOT NULL default 30, `updated_at`, `updated_by_admin_account_id` nullable FK | `CHECK (id = 1)` (exactly one row); `CHECK (notifications_retention_days BETWEEN 1 AND 365)` (no `0` / never-purge) | Updated by an administrator only, audited | Platform |
 
 There is no separate outbox table [PROPOSED]. A job row is inserted in the same transaction as the business change, which is the outbox pattern.
 
-Jobs are durable PostgreSQL rows, woken by a cron-job.org trigger; there is no separate worker, queue plugin or background module. Claims use leases, completion is idempotent, and each tick processes a bounded batch. The job inventory is `FIREBASE_DELETE_IDENTITY`, `PAYMENT_RECONCILE` (including stale undispatched `INITIATED` attempts) and `REFUND_PROCESS`.
+Jobs are durable PostgreSQL rows, woken by a cron-job.org trigger; there is no separate worker, queue plugin or background module. Claims use leases, completion is idempotent, and each tick processes a bounded batch. The job inventory is `FIREBASE_DELETE_IDENTITY`, `PAYMENT_RECONCILE` (including stale undispatched `INITIATED` attempts), `REFUND_PROCESS`, `NOTIFICATION_FANOUT` (bounded re-resolution of in-app notification recipients) and `NOTIFICATION_PURGE` (bounded notification retention purge). Job code is one Jobs module with dispatcher, handler registry and query services; handlers are owned by their domain modules (U-20 resolved, 2026-12-09).
+
+`system_settings` holds runtime operational configuration. The notification retention value is read by the purge job and cached in-process; the cache is invalidated when an administrator updates the setting.
 
 ### 3.7 Notifications
 
 | Entity | Purpose | Key fields | Constraints / indexes | Lifecycle | Owner |
 |---|---|---|---|---|---|
-| `notifications` | Persistent in-app notification for a customer, merchant or administrator; UI/operational state, not a business record. | `id` uuid PK, `recipient_kind` (`CUSTOMER`/`MERCHANT`/`ADMIN`), `recipient_id` uuid, `type`, `title`, `body`, `resource_type`, `resource_id`, `link_path`, `dedupe_key`, `read_at`, `created_at`, `expires_at` | Unique `(recipient_kind, recipient_id, dedupe_key)`; index `(recipient_kind, recipient_id, read_at)` for unread; no polymorphic FK (recipient validity enforced by the service) | `UNREAD` (`read_at IS NULL`) → `READ` (`read_at` set once); dismiss deletes; purged by retention | Notifications |
+| `notifications` | Persistent in-app notification for a customer, merchant or administrator; UI/operational state, not a business record. | `id` uuid PK, `recipient_kind` (`CUSTOMER`/`MERCHANT`/`ADMIN`), `recipient_id` uuid, `type`, `title`, `body`, `resource_type`, `resource_id`, `link_path`, `dedupe_key`, `read_at`, `created_at` | Unique `(recipient_kind, recipient_id, dedupe_key)`; index `(recipient_kind, recipient_id, created_at, id)` for inbox order; partial `(recipient_kind, recipient_id, created_at) WHERE read_at IS NULL` for unread; `(created_at)` for the retention purge; no polymorphic FK (recipient validity enforced by the service) | `UNREAD` (`read_at IS NULL`) → `READ` (`read_at` set once); dismiss deletes; purged by the admin-configurable retention | Notifications |
 
-Recipients are server-derived from the principal that owns the affected record; the read API takes no recipient parameter. Admin notifications address the separate `AdminAccount` principal and never resolve through an ordinary identity. Creation is idempotent via the dedupe key, and large fan-out goes through a `NOTIFICATION_FANOUT` job that re-resolves recipients and inserts with `ON CONFLICT DO NOTHING`. See [ADR-018](decisions/ADR-018-in-app-notifications.md).
+Recipients are server-derived from the principal that owns the affected record; the read API takes no recipient parameter. Admin notifications address the separate `AdminAccount` principal and never resolve through an ordinary identity. Creation is idempotent via the dedupe key, and large fan-out goes through a `NOTIFICATION_FANOUT` job that re-resolves recipients and inserts with `ON CONFLICT DO NOTHING`. Retention is one global `system_settings.notifications_retention_days` value (default 30, bounds 1–365, no never-purge); there is no per-row `expires_at`, so the retention setting is the only source of truth. See [ADR-018](decisions/ADR-018-in-app-notifications.md).
 
 ---
 
@@ -242,7 +245,7 @@ An order cancellation never restocks an attempt that is already `FAILED`: that a
 
 | Entity | States | Allowed transitions | Guard / trigger |
 |---|---|---|---|
-| `stores` | `ACTIVE`, `PAUSED`, `CLOSED` | `ACTIVE → PAUSED`; `PAUSED → ACTIVE`; `PAUSED → CLOSED` (no direct `ACTIVE → CLOSED`) | `CLOSED` is irreversible. `PAUSED` stops new orders but obligations stay resolvable. Cannot close while seller obligations remain. Retains products and orders; after closure merchant access is read-only history. |
+| `stores` | `ACTIVE`, `PAUSED`, `CLOSED` | `ACTIVE → PAUSED`; `PAUSED → ACTIVE`; `PAUSED → CLOSED` (no direct `ACTIVE → CLOSED`) | `CLOSED` is irreversible. `PAUSED` stops new orders but obligations stay resolvable. Cannot close while seller obligations remain. Closure requires the U-19 proof (exact Store name, consequence-acknowledgement checkboxes, recent Firebase re-authentication), validated server-side and audited. Retains products and orders; after closure merchant access is read-only history. |
 | `products` | `DRAFT`, `ACTIVE`, `ARCHIVED` plus `admin_taken_down` | `DRAFT ↔ ACTIVE ↔ ARCHIVED`; merchant may republish from `ARCHIVED` | Admin takedown sets `admin_taken_down=true` with an audit event; it is independent of the merchant's status and only an administrator clears it. |
 
 ### 6.3 Order, payment, refund
@@ -308,7 +311,8 @@ Orphan Firebase identities with no completed local account context are not autom
 | Partial unique `payment_attempts(order_id) WHERE status IN ('INITIATED','PENDING','UNKNOWN','SUCCEEDED')` | At most one live or succeeded charge per order; prevents a second charge after a crash. |
 | Partial unique `refunds(order_id) WHERE status IN ('PENDING','UNKNOWN','SUCCEEDED')` | At most one live or succeeded refund per order in Stage 1. |
 | Unique `jobs(type, idempotency_key)` | One durable job per logical action. |
-| Unique `notifications(recipient_kind, recipient_id, dedupe_key)` | Idempotent notification creation on retry; no duplicate notice per recipient. Index on `(recipient_kind, recipient_id, read_at)` serves unread counts. |
+| Unique `notifications(recipient_kind, recipient_id, dedupe_key)` | Idempotent notification creation on retry; no duplicate notice per recipient. Index `(recipient_kind, recipient_id, created_at, id)` serves the inbox order; the partial index `(recipient_kind, recipient_id, created_at) WHERE read_at IS NULL` serves unread counts and filters; `(created_at)` serves the retention purge. |
+| PK `system_settings(id)` with `CHECK (id = 1)`; `CHECK (notifications_retention_days BETWEEN 1 AND 365)` | Exactly one settings row; notification retention is bounded and has no never-purge value. |
 | PK `checkout_placement_leases(customer_account_id)`; unique `lease_id`; unique `checkout_operations(customer_account_id, idempotency_key)` | At most one placement per customer across stores; a retry or lease expiry cannot create a second order. |
 | `product_images.gallery_asset_id` FK `ON DELETE SET NULL`, with `image_url_snapshot`/`alt_text_snapshot` | Deleting a gallery asset keeps the product and its image rows; the frontend falls back when the URL is gone. |
 | Unique `mock_gateway_charges(payment_attempt_id)`; unique `mock_gateway_refunds(refund_id)` | The simulated provider ledger is keyed by the application attempt/refund, not a global request key. |
@@ -331,7 +335,7 @@ Cart and address children are removed explicitly by the closure transaction; the
 | Root identity deletion | `identities` row retained with email cleared; `firebase_uid` retained only until the provider deletion job succeeds, then cleared; durable temporary pending-deletion record written (no permanent tombstone) | All references remain valid | [CONFIRMED] |
 | Audit | Non-PII actor/action/resource/detail only | Append-only | [CONFIRMED] |
 | Completed jobs | Payload local IDs only; completed rows purged after 30 days [PROPOSED] | Dead-letter rows retained 90 days after manual resolution [PROPOSED] | [PROPOSED] operational retention, not a legal period |
-| Notifications | Recipient-scoped UI state; purged after a short, proportionate period and deleted when the account context closes [PROPOSED] | Not business records; `audit_events` remains the durable history | [PROPOSED] operational retention |
+| Notifications | Recipient-scoped UI state; admin-configurable retention (default 30 days, bounds 1–365) with a bounded daily purge, and deleted when the account context closes [CONFIRMED retention owner, 2026-12-09] | Not business records; `audit_events` remains the durable history | Operational retention, not a legal period |
 
 This is a personal portfolio project (U-03 resolved, 2026-12-08): no jurisdiction-specific legal-retention policy is required, and no jurisdiction or retention period is invented. Business records are kept for referential integrity. Notifications are UI/operational state with a proportionate purge, not a legal retention period. No backups or disaster recovery are in scope (U-14); this table is operational retention, not a recovery plan.
 
@@ -366,9 +370,9 @@ Migration from the current schema to the target is a later, separately approved 
 | Explicit provisioning | [RESOLVED U-18, 2026-12-08: explicit and fail-closed] |
 | Payment retry / manual-review policy | [RESOLVED U-15, 2026-12-08: six attempts or 24 h, then evidence-backed audited review; evidence standard and messaging in ADR-010] |
 | Inventory-hold policy for `UNKNOWN` payments | [RESOLVED U-16 and U-07, 2026-12-08: hold until proven failure; a proven pre-dispatch failure releases, post-dispatch without proof is `UNKNOWN`] |
-| Store-closure verification mechanism | [PARTIALLY RESOLVED U-19: explicit verification required, exact mechanism not chosen] |
-| Background-jobs code organisation | [OPEN U-20: one Jobs module with internal services is the recommendation; owner approval needed] |
-| Notification retention period and purge cadence | [PROPOSED detail; ADR-018 records the design, exact periods still to approve] |
+| Store-closure verification mechanism | [RESOLVED U-19, 2026-12-09: exact Store name + consequence checkboxes + recent Firebase re-authentication, validated server-side and audited; no email OTP] |
+| Background-jobs code organisation | [RESOLVED U-20, 2026-12-09: one Jobs module (dispatcher, handler registry, query services); handlers owned by domain modules; single deployable, no separate worker] |
+| Notification retention period and purge cadence | [RESOLVED owner, 2026-12-09: 30-day default, admin-configurable 1–365 at runtime, persisted in `system_settings`, audited; purge authoritative on `created_at`; no `expires_at`] |
 | Global versus per-merchant store slug uniqueness | [PROPOSED] — global `stores.slug` uniqueness |
 | Refund `UNKNOWN` state and refund reconciliation shape | [PROPOSED] |
 | Migration of `lifecycle_events` into general `audit_events` | Implementation detail for a later phase |

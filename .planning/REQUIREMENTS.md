@@ -9,14 +9,16 @@
 
 ### Identity & Accounts
 
-> **Target provider note (2026-12-08):** these requirements are stated against the **Firebase Authentication** target. The Phase 1 implementation used **Clerk**; the `[x]` marks are historical evidence of that Clerk delivery, **not** proof that Firebase is delivered. Firebase delivery is pending.
+> **Target provider note (2026-12-08, updated 2026-12-09):** these requirements are stated against the **Firebase Authentication** target. Phase 1 delivered a **Clerk** prototype as historical evidence only; it does not satisfy these requirements. The boxes are therefore **unchecked**, with status **"Architecture approved; implementation pending Phase 1.2"**. See the Phase 1.2 entry in `ROADMAP.md` (Baseline Reconciliation & Firebase Migration).
 
-- [x] **AUTH-01**: Visitor can register through Firebase Authentication with email and a required display name; email verification is required before protected account usage (public browsing remains available)
-- [x] **AUTH-02**: User can sign in and remain signed in across browser sessions
-- [x] **AUTH-03**: User can sign out from the application
-- [x] **AUTH-04**: Explicit, fail-closed provisioning creates a local application identity from a verified Firebase identity (no automatic provisioning on `GET /me`, no webhooks)
-- [x] **AUTH-05**: Administrator identity is a separate Firebase user record authorized by a local `AdminAccount` (no email allowlist, no custom-claims authority)
-- [x] **AUTH-06**: User can delete their account; personal profile data is anonymized while order records are retained with an anonymized buyer reference, using the pending-deletion model (local access denied first, provider cleanup afterwards)
+- [ ] **AUTH-01**: Visitor can register through Firebase Authentication with email and a required display name; email verification is required before protected account usage (public browsing remains available)
+- [ ] **AUTH-02**: User can sign in and remain signed in across browser sessions
+- [ ] **AUTH-03**: User can sign out from the application
+- [ ] **AUTH-04**: Explicit, fail-closed provisioning creates a local application identity from a verified Firebase identity (no automatic provisioning on `GET /me`, no webhooks)
+- [ ] **AUTH-05**: Administrator identity is a separate Firebase user record authorized by a local `AdminAccount` (no email allowlist, no custom-claims authority)
+- [ ] **AUTH-06**: User can delete their account; personal profile data is anonymized while order records are retained with an anonymized buyer reference, using the pending-deletion model (local access denied first, provider cleanup afterwards)
+
+**Status (AUTH-01..06):** Architecture approved (owner, 2026-12-08); implementation pending **Phase 1.2 (Baseline Reconciliation & Firebase Migration)**. The Phase 1 Clerk prototype is superseded and is not a completion claim.
 
 ### Storefront & Catalogue
 
@@ -85,6 +87,14 @@
 - [ ] **ADMN-05**: Admin can view and manage order operations across all stores
 - [ ] **ADMN-06**: Admin actions are privileged and distinguishable from customer/merchant actions (backend-enforced role, never frontend-only)
 
+### In-App Notifications
+
+- [ ] **NOTIF-01**: Persistent in-app notifications for Customer, Merchant and Admin principals, with unread/read state, history, deep links, dismiss, and a principal-scoped API that never accepts a client-supplied recipient
+- [ ] **NOTIF-02**: Reliable, idempotent creation with server-derived recipients and dedupe keys; small fan-out in the business transaction, large fan-out through a durable NOTIFICATION_FANOUT job
+- [ ] **NOTIF-03**: Meaningful event coverage (e.g. order/payment/refund, store lifecycle, gallery deletion with affected-product count, admin operational/dead-letter alerts), deduplicated and addressed to correct recipients
+- [ ] **NOTIF-04**: Shared inbox UI on storefront, merchant dashboard and admin console (unread badge, list/filter, deep links, mark one/all read, dismiss)
+- [ ] **NOTIF-05**: Notification retention/purge (30-day default, admin-configurable at runtime within 1–365 days via a persisted, audited setting) and deletion when the account context closes; in-app only, no email/SMS/push/provider, no extra infrastructure
+
 ### Platform & Delivery
 
 - [x] **OPS-01**: Every API endpoint enforces server-side input validation, authorization and resource ownership (frontend guards are not a security boundary)
@@ -97,11 +107,9 @@
 - [ ] **OPS-08**: A Starlight documentation site covers setup, architecture, API behaviour and key decisions
 - [ ] **OPS-09**: The mock payment path is clearly labelled as simulation, never collects/stores/logs real card data, and never presents simulated outcomes as real processing
 
-## In-App Notifications (Stage 1 architecture requirement, owner 2026-12-08)
+## In-App Notifications (Stage 1, owner 2026-12-08)
 
-In-app notifications for **Customers, Merchants and Admins** are now in Stage 1 scope. They are **in-app only**: no email, SMS, push or third-party messaging provider (Firebase authentication emails such as address verification and admin email-link sign-in are the sole exception). Expected behaviour includes unread/read state, notification history, deep links to the relevant resource, deduplication, and delivery to the correct recipients.
-
-**No v1 requirement ID is assigned yet.** This section records the scope decision without minting IDs or renumbering the existing 61 v1 requirements. The deferred `NOTF-*` items below remain v2 and concern email/push/preferences only.
+In-app notifications for **Customers, Merchants and Admins** are Stage 1 scope, tracked as **NOTIF-01..NOTIF-05** in the v1 requirements above. They are **in-app only**: no email, SMS, push or third-party messaging provider (Firebase authentication emails such as address verification and admin email-link sign-in are the sole exception). They include unread/read state, history, deep links, deduplication, server-derived recipients and a shared inbox UI. The deferred `NOTF-01..03` items below remain v2 and concern email/push/preferences only (ADR-018).
 
 ## v2 Requirements
 
@@ -128,7 +136,7 @@ Deferred to a future release. Tracked but not in the current roadmap. The Notifi
 | Manual merchant approval queue | Onboarding is self-service by owner decision |
 | Product reviews & ratings | **Deferred to a later stage/milestone — will eventually be mandatory** (owner decision 2026-11-16); trust signals need transaction volume the Stage 1 demo lacks |
 | Merchant-uploaded images / arbitrary external product URLs | Images come only from the admin-curated gallery (owner decision 2026-11-16); uploads excluded from Stage 1 |
-| Transactional email notifications | Deferred to v2 (owner decision 2026-11-16); **excludes in-app notifications**, which are in Stage 1 (owner 2026-12-08); avoids a new external dependency, keeps zero-spend simple |
+| Transactional email notifications | Email delivery is deferred to v2 (owner decision 2026-11-16); in-app notifications are Stage 1 (NOTIF-01..05, owner 2026-12-08); avoids a new external dependency, keeps zero-spend simple |
 | Backups, offsite storage, retention policies and disaster recovery | Explicitly out of scope (owner 2026-12-08): zero-spend portfolio project with no production data; **data loss is an accepted risk**. Neon's 6 h PITR plus one manual snapshot are the only residual protection; production strategies are informational guidance only |
 | Storybook | Deferred; not a Stage 1 requirement |
 | Microservices, message brokers, Kubernetes, extra deployment layers | Practical monolith first; only with a justified optional-stage objective (Stages 3–5) |
@@ -150,12 +158,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| AUTH-01 | Phase 1 | Complete |
-| AUTH-02 | Phase 1 | Complete |
-| AUTH-03 | Phase 1 | Complete |
-| AUTH-04 | Phase 1 | Complete |
-| AUTH-05 | Phase 1 | Complete |
-| AUTH-06 | Phase 1 | Complete |
+| AUTH-01 | Phase 1.2 | Architecture approved; implementation pending |
+| AUTH-02 | Phase 1.2 | Architecture approved; implementation pending |
+| AUTH-03 | Phase 1.2 | Architecture approved; implementation pending |
+| AUTH-04 | Phase 1.2 | Architecture approved; implementation pending |
+| AUTH-05 | Phase 1.2 | Architecture approved; implementation pending |
+| AUTH-06 | Phase 1.2 | Architecture approved; implementation pending |
 | CATL-01 | Phase 5 | Pending |
 | CATL-02 | Phase 5 | Pending |
 | CATL-03 | Phase 5 | Pending |
@@ -202,6 +210,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | ADMN-04 | Phase 2 | Pending |
 | ADMN-05 | Phase 4 | Pending |
 | ADMN-06 | Phase 4 | Pending |
+| NOTIF-01 | Phase 3.1 | Pending |
+| NOTIF-02 | Phase 3.1 | Pending |
+| NOTIF-03 | Phase 3.1 | Pending |
+| NOTIF-04 | Phase 5 / Phase 6 | Pending (presentation on storefront, merchant and admin surfaces) |
+| NOTIF-05 | Phase 3.1 | Pending |
 | OPS-01 | Phase 1 | Complete |
 | OPS-02 | Phase 4 | Pending |
 | OPS-03 | Phase 1 | Complete |
@@ -215,12 +228,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 **Mapping convention:** each requirement maps to the phase delivering the majority of its substance (backend-enforced rules → backend phase; presentation-facing requirements → frontend phase). Backend APIs consumed by later UI phases are noted in the corresponding phase details in ROADMAP.md.
 
 **Coverage:**
-- v1 requirements: 61 total
-- Mapped to phases: 61 ✓
+- v1 requirements: 66 total (61 original + NOTIF-01..05)
+- Mapped to phases: 66 ✓
 - Unmapped: 0 ✓
 
-**Note (2026-12-08):** the AUTH-01..06 rows record Phase 1 Clerk delivery; the Firebase target stated in the Identity & Accounts section is not yet delivered, so those "Complete" statuses are historical and not a Firebase conformity claim. GALL-03 and GALL-08 keep their existing phase mappings and remain Pending. The in-app notification scope has no v1 requirement ID and therefore no traceability row; it will be mapped when IDs are assigned. The v1 requirement count is unchanged at 61.
+**Note (2026-12-09):** AUTH-01..06 are mapped to **Phase 1.2 (Baseline Reconciliation & Firebase Migration)** and are **not complete**: the architecture is owner-approved but Firebase is not yet implemented. The Phase 1 Clerk prototype is historical evidence only and is not a Firebase conformity claim. NOTIF-01..03 and NOTIF-05 map to Phase 3.1; NOTIF-04 presentation maps to Phase 5 (customer) and Phase 6 (merchant/admin). GALL-03 and GALL-08 keep their existing phase mappings and remain Pending.
 
 ---
 *Requirements defined: 2026-11-16*
-*Last updated: 2026-12-08 — reconciled with the owner-approved architecture baseline (Firebase target, gallery deletion, in-app notifications, checkout placement lease, versioning); v1 requirement count unchanged at 61*
+*Last updated: 2026-12-09 — AUTH reset to pending Phase 1.2 (Firebase); NOTIF-01..05 minted for Stage 1 in-app notifications; NOTF-01..03 remain v2 email/push; v1 requirement count 66*

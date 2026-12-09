@@ -1,6 +1,6 @@
 # Requirements Traceability (Stage 1 baseline)
 
-This matrix maps the v1 requirements in `.planning/REQUIREMENTS.md` to the target architecture. It is a design trace, not evidence that the current implementation conforms. The Phase 1 conformity audit is a separate, owner-approved stage.
+This matrix maps the v1 requirements in `.planning/REQUIREMENTS.md` to the target architecture. It is a design trace, not evidence that the current implementation conforms. The Phase 1 conformity audit is Workstream A of Phase 1.2 (Baseline Reconciliation & Firebase Migration).
 
 Status legend: **Covered** = the target design addresses it; **Translated** = the confirmed architecture changes the original wording; **Deferred** = not in Stage 1.
 
@@ -51,16 +51,18 @@ Status legend: **Covered** = the target design addresses it; **Translated** = th
 | OPS-08 Starlight docs | Docs site covers setup, architecture, API, decisions | Covered by later phases |
 | OPS-09 mock labelled, no card data | Mock adapter stores no card data; UI labels simulation | Covered |
 
-## Architecture requirements without v1 requirement IDs
+> **Implementation status (2026-12-09):** AUTH-01..06 are architecture-approved but **not implemented against Firebase**. The Phase 1 Clerk implementation is historical evidence only; delivery is **pending Phase 1.2 (Baseline Reconciliation & Firebase Migration)**. This table traces the target design, not current conformity.
 
-These owner-confirmed requirements were added or changed on 2026-12-08. Where no v1 requirement ID exists, none is invented.
+## Architecture requirements and cross-cutting decisions
+
+These owner-confirmed requirements were added or changed on 2026-12-08. Where a v1 requirement ID exists it is referenced; where none exists, none is invented.
 
 | Architecture requirement | Target design | Status / notes |
 |---|---|---|
-| In-app notification module (Customers, Merchants, Admins) | In-app only: no email, SMS, push or third-party delivery provider; Firebase authentication emails are the only email. Persistent, with unread/read state, history and deep links; server-derived recipients; deduplicated creation | Covered; owner requirement 2026-12-08; no v1 requirement ID assigned; see ADR-018 and notifications.md |
+| In-app notification module (Customers, Merchants, Admins) | In-app only: no email, SMS, push or third-party delivery provider; Firebase authentication emails are the only email. Persistent, with unread/read state, history and deep links; server-derived recipients; deduplicated creation; retention is a 30-day default, admin-configurable 1–365 at runtime, persisted in `system_settings` and audited, with a purge job. Inbox routes: `/notifications` (storefront, merchant), `/admin/notifications` (admin) | Covered; owner requirement 2026-12-08, retention/routes 2026-12-09; tracked as NOTIF-01..05 (backend Phase 3.1; inbox presentation Phase 5/6); see ADR-018 and notifications.md |
 | Checkout placement concurrency | `POST /api/v1/checkout` with `storeId` + an idempotency key; customer identity only from the verified session; one placement per Customer across Stores; DB-backed expiring lease; `UNKNOWN` does not retain it | Covered; ADR-009 / M6 |
 | Versioning policy | Independent backend/frontend SemVer; `/api/v1` URL contract; Prisma migration history as the schema version; Git release tags; no project-wide counter | Covered; ADR-017 |
-| Store closure verification | Multi-step explicit verification, not a single click | Covered requirement / mechanism open (U-19) |
+| Store closure verification | Exact Store-name entry, explicit consequence-acknowledgement checkboxes and recent Firebase re-authentication, validated server-side and audited; no email OTP | Covered requirement; U-19 resolved 2026-12-09 |
 | Admin background-processes dashboard | Trigger history, queue health, manual trigger, job detail and audited retry; payloads redacted | Covered; ADR-011 |
 | Backups / disaster recovery | Explicitly out of scope; data loss accepted for this zero-spend portfolio project; production backup/DR guidance is informational only | Out of scope; ADR-013 / U-14 |
 

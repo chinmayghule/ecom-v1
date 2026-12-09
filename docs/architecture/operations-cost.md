@@ -1,8 +1,8 @@
 # Operations and Cost
 
-**Status:** proposed for owner review (architecture baseline). Not an approved
-deployment plan.
-**Date:** 2026-12-06
+**Status:** owner-approved architecture baseline (owner, 2026-12-08). It is not
+a deployment plan, and details still labelled [PROPOSED] remain open.
+**Date:** 2026-12-06 (owner-approved 2026-12-08)
 **Related:** [`README.md`](README.md), [`system-architecture.md`](system-architecture.md),
 [`security-reliability.md`](security-reliability.md),
 [`decisions/ADR-001-firebase-authentication.md`](decisions/ADR-001-firebase-authentication.md),
@@ -67,8 +67,8 @@ Design constraints that follow from the above:
 | | 1 GB storage per project | Store JSON/relational data only; never image bytes | same |
 | | 5 GB egress per project/month | API responses are small; external images avoid the big transfer | same |
 | | Scale-to-zero after 5 min idle | Cold start of a few hundred ms; enables the CU math below | same |
-| | 6 h point-in-time recovery (PITR) | Recover mistakes within 6 h; take a manual snapshot before risky migrations | same |
-| | 1 manual snapshot | Use it sparingly, e.g. before a destructive migration | same |
+| | 6 h point-in-time recovery (PITR) | Provider capability only. No backups or DR are implemented (U-14); PITR is not relied upon as a project backup strategy or guarantee | same |
+| | 1 manual snapshot | Provider capability only, not a project backup strategy (U-14) | same |
 | **Firebase Spark / Identity Platform** | 3,000 DAU on the Identity Platform no-cost tier | Adequate for a demo marketplace; one project serves ordinary and admin auth | <https://cloud.google.com/identity-platform/quotas>, <https://cloud.google.com/identity-platform/pricing> |
 | | SMS multi-factor **requires Blaze** | Not used: admin sign-in is passwordless email-link with no SMS MFA. The Blaze requirement stays a cost guardrail (moot while no MFA is required) | <https://firebase.google.com/docs/auth/limits> |
 | | TOTP (not used) | TOTP MFA is an Identity Platform capability, but admin authentication is passwordless email-link with no TOTP, MFA, SMS or recovery codes (U-02). Admin security rests on the email-link flow, local `AdminAccount` checks and manual provisioning | <https://cloud.google.com/identity-platform/docs/multi-tenancy> |
@@ -220,7 +220,8 @@ Dispatcher loop (see [`diagrams/flow-background-jobs.mmd`](diagrams/flow-backgro
    unbounded work on a 512 MB instance.
 3. Process each job idempotently. The background job inventory is exactly:
    `FIREBASE_DELETE_IDENTITY`, `PAYMENT_RECONCILE` (including stale undispatched
-   `INITIATED` recovery) and `REFUND_PROCESS`. Payloads carry local IDs only,
+   `INITIATED` recovery), `REFUND_PROCESS` and `NOTIFICATION_FANOUT` (bounded
+   in-app notification recipient re-resolution). Payloads carry local IDs only,
    never provider UIDs, emails or subjects.
 4. Mark succeeded with `completed_at`, or reschedule with capped exponential
    backoff and jitter; exhausted jobs become `DEAD_LETTER`.
@@ -230,9 +231,10 @@ T1/T2, ordinary order transitions, inventory adjustment, account/store closure
 transactions, and admin actions.
 
 - **Notifications add no service or provider.** The `notifications` table is
-  bounded by retention and a purge job (through the existing dispatcher), and
-  admin operational alerts are in-app notifications, not an external pager or
-  email.
+  bounded by admin-configurable retention (default 30 days, bounds 1–365,
+  persisted in `system_settings`) and a purge job (through the existing
+  dispatcher), and admin operational alerts are in-app notifications, not an
+  external pager or email.
 
 Related business invariants: store lifecycle is **ACTIVE -> PAUSED -> CLOSED
 only** (PAUSED -> ACTIVE is allowed; there is no direct ACTIVE -> CLOSED; PAUSED
@@ -282,8 +284,8 @@ retry/re-drive. It exposes no secrets, provider UIDs, emails or raw payloads.
 
 Job code is organised as **one Jobs module with internal services**
 (dispatcher, handler registry, query services), with handler implementations
-owned by their domain modules and no separate deployment or worker. This is a
-**recommendation pending owner approval (U-20)**, not a settled decision.
+owned by their domain modules and no separate deployment or worker. This is
+**owner-approved (U-20 resolved, 2026-12-09)**.
 
 ---
 
@@ -310,8 +312,9 @@ Rules:
   environment that has `DIRECT_URL`, executes
   `pnpm --filter @ecom-v1/api db:deploy`, then the API redeploys. Render Free has
   no one-off jobs and no shell access, so do not assume a Render one-off job.
-- **Take a manual snapshot before a destructive migration** (only one snapshot is
-  available on Free; 6 h PITR is the other safety net).
+- **Destructive migrations are an accepted risk.** No backups or disaster
+  recovery are implemented (owner U-14): Neon's 6 h PITR and its single manual
+  snapshot are residual provider capabilities, not relied upon or guaranteed.
 - Never paste real connection strings into issues, logs or committed files. See
   [`../operations/local-development.md`](../operations/local-development.md) for
   the local entrypoint.
@@ -330,23 +333,25 @@ provenance; run vulnerability and signature checks where supported; install in
 isolation without secrets; and never run unreviewed `npx ...@latest` or remote
 shell installers. The full policy is in ADR-016.
 
-### 5.1 Backup and restore
+### 5.1 Backup and disaster recovery (accepted risk)
 
-**No backups [CONFIRMED, owner 2026-12-08, U-14].** This project does **not**
-implement backups, offsite storage, retention policies or disaster recovery.
-Data loss is an **accepted project risk**. This is a zero-spend personal
+**No backups or DR are implemented [CONFIRMED, owner 2026-12-08, U-14].** This
+project does not implement backups, offsite storage, retention policies or
+disaster recovery. **Data loss is accepted.** It is a zero-spend personal
 portfolio project with no production data, and the cost and operational surface
 of a real backup/restore regime is disproportionate.
 
-Neon's **6 h PITR** and the **single manual snapshot** (taken before a
-destructive migration) remain the only residual protection. They cover recent
-mistakes, but not a lost project, a late-discovered destructive migration or
-corruption beyond the PITR window.
+Neon's **6 h PITR** and its **single manual snapshot** are residual **provider
+capabilities**. They are not a project backup strategy, are not relied upon,
+and are not guaranteed: they do not cover a lost project, a late-discovered
+destructive migration or corruption beyond the PITR window, and no restore has
+been tested here.
 
-> **Informational only, not a task.** For a production system, reasonable
-> strategies would include automated encrypted offsite PostgreSQL backups, a
-> defined retention window, periodic restore testing and written recovery
-> procedures. No provider is chosen and no RPO/RTO is set here.
+> **Informational only, not a task and not a provider choice.** If this were a
+> production system, reasonable strategies would include automated encrypted
+> offsite PostgreSQL backups, a defined retention window, periodic restore
+> testing and written recovery procedures with named owners. No provider is
+> chosen and **no RPO/RTO is set**.
 
 ---
 
@@ -385,7 +390,7 @@ Secret handling:
 |---|---|---|---|
 | **Firebase Authentication down** | Sign-in fails; token verification may fail for all authenticated API calls | Fail closed; Admin SDK caches Google public keys, so already-issued tokens may still verify while cached, but **login and key rotation do not work** from cache; surface a clear 503 | Users locked out until recovery |
 | **Firebase admin APIs degraded** | Admin console and privileged actions fail; ordinary sign-in may continue | Fail closed on admin routes; retry; the local `AdminAccount` remains the authority | Admin operations blocked |
-| **Neon down / suspended** | API unavailable (sole database); readiness returns 503; scheduler gets 503 + `Retry-After` | Retry, PITR, snapshot; no HA on Free | Full outage until Neon recovers or quota resets |
+| **Neon down / suspended** | API unavailable (sole database); readiness returns 503; scheduler gets 503 + `Retry-After` | Retry; no HA on Free. PITR/snapshot are residual provider capabilities, not a project backup strategy (U-14) | Full outage until Neon recovers or quota resets |
 | **API host down or asleep** (Render Free **[CONFIRMED]**) | API unavailable or ~1 min cold start; a scheduler tick may fail | Health checks, next scheduled tick or fallback wake-up, expect cold start in the demo path | Latency; no second instance |
 | **Vercel down** | Web unavailable; API still reachable directly | None needed for the API | Web outage only |
 | **Scheduler down (cron-job.org)** | Safety-net jobs delayed; no periodic drain | Manual authenticated request; request-triggered reconciliation still handles payment inquiries; optional second fallback tick | Orphaned jobs until manual run |
@@ -454,8 +459,8 @@ For a portfolio project, the following are acceptable **[PROPOSED]**:
 - External image hosts with placeholder fallbacks.
 - Admin onboarding being manual.
 - Provider or region data loss without backups (U-14): accepted for this
-  portfolio project; Neon's 6 h PITR and one manual snapshot are the only
-  residual protection.
+  portfolio project; Neon's 6 h PITR and one manual snapshot are residual
+  provider capabilities, not relied upon or guaranteed.
 
 Unacceptable even at portfolio scale **[CONFIRMED invariants]**:
 
@@ -487,9 +492,11 @@ and never echo secrets.
    provisioning is manual and privileged.
 3. **Create the first admin.** Create the admin Firebase user out-of-band with
    the Admin SDK (or console), then provision the local `admin_accounts` row.
-   Verify no ordinary token can reach admin routes.
-4. **Snapshot and run the expand migration first.** Take the manual snapshot
-   only if the change is destructive. From protected CI or the operator's
+   Verify no ordinary token can reach admin routes. See §10.1 for the
+   single-admin bootstrap and recovery procedure.
+4. **Run the expand migration first.** No backup is implemented (owner U-14); a
+   destructive change is an accepted risk, not a rehearsed restore. From
+   protected CI or the operator's
    secret store (never inline in a shell), run
    `pnpm --filter @ecom-v1/api db:deploy` with `DIRECT_URL` injected as an
    environment secret. Migrations are expand/contract: this step adds only
@@ -532,14 +539,22 @@ and never echo secrets.
     instance-hours and bandwidth, Firebase DAU, and Vercel usage against the
     table in section 2. Reduce scheduler requests further before limits are hit.
 
+### 10.1 Single-admin bootstrap and recovery
+
+The project assumes **one administrator**. There is no second-admin assumption: this procedure must work when the sole admin is the only operator.
+
+- **Access the owner holds:** Firebase project-owner access to the console (the same Firebase project as ordinary users) and direct database access to the deployed PostgreSQL (Neon) through the secret store or a protected operator session.
+- **Bootstrap the first admin:** create the administrator's separate Firebase user record out-of-band (console or Admin SDK) with the owner-controlled email address, then insert the matching `admin_accounts` row (`firebase_uid`, email, role, `ACTIVE`, `created_by = 'bootstrap'`). Verify that an ordinary token cannot reach admin routes and that an admin token cannot act as an ordinary identity.
+- **Recover a lost sole-admin mailbox:** in-band email-link recovery is impossible. From the Firebase project-owner console, create or reset the admin Firebase user identity, then run one audited one-off database procedure that inserts or updates the replacement `admin_accounts` row to the new `firebase_uid` and disables the old row. Write an `audit_events` entry (operator actor, action, old/new admin account id, reason, timestamp) with no secrets or unnecessary PII.
+- **No automated self-service path:** there is no public admin signup, no second-admin requirement and no recovery code. This operator procedure is the only recovery path for a sole admin.
+- **After recovery:** sign in with a fresh email link, confirm last-admin protection is active, and rotate the Firebase service account if it may have been exposed.
+
 ---
 
 ## 11. Open points
 
 - **[UNRESOLVED]** Vercel Hobby bandwidth and build limits (not verified here).
 - **[PROPOSED]** Exact job backoff, lease duration and dead-letter threshold.
-- **[U-20]** Background-jobs code organisation: one Jobs module with internal
-  services is recommended; owner approval is pending.
 
 ---
 

@@ -225,13 +225,13 @@ A Merchant Account may own multiple Stores **[CONFIRMED]**.
 ### Closure verification
 
 Store closure (`PAUSED → CLOSED`, reached only after `ACTIVE → PAUSED`) is
-**not a single click** **[CONFIRMED, U-19 partially resolved 2026-12-08]**. It
-requires an explicit multi-step verification, and `CLOSED` remains
-irreversible. Candidate
-mechanisms recorded by the owner are email OTP, typing the Store name, and
-ticking consequence checkboxes; the recommended combination is layered
-re-authentication, the Store name, and consequence checkboxes. **The exact
-mechanism is still open (U-19).**
+**not a single click** **[CONFIRMED, U-19 resolved 2026-12-09]**. It requires an
+explicit multi-step verification, and `CLOSED` remains irreversible. The owner
+selected: type the **exact Store name**, tick **explicit consequence-acknowledgement
+checkboxes** (irreversible, no further trading, obligations already resolved,
+read-only history retained) and complete a **recent Firebase re-authentication**.
+The API validates the whole proof server-side and audits the closure; **email OTP
+is not used**.
 
 ---
 
@@ -749,6 +749,7 @@ A Firebase identity that never completed local provisioning may remain indefinit
 | `PAYMENT_RECONCILE` | Checkout T1; `UNKNOWN` outcome; stale undispatched `INITIATED` | Inquire the gateway; apply a guarded success/failure transition or reschedule; never turn a timeout into `FAILED`. |
 | `REFUND_PROCESS` | Paid cancellation request | Call the idempotent mock refund; guarded refund/order transition or reschedule. |
 | `NOTIFICATION_FANOUT` | Large notification fan-out (for example gallery deletion or an all-administrator alert) | Re-resolve recipients from the database and insert notification rows idempotently (`ON CONFLICT DO NOTHING`) in a bounded batch (ADR-018). |
+| `NOTIFICATION_PURGE` | Retention purge | Delete notification rows older than the current `notifications_retention_days` setting in bounded batches; the setting is read at run time and the in-process cache is invalidated when an administrator updates it (ADR-018). |
 
 ### Execution
 
@@ -809,13 +810,12 @@ rate-limited and audited, and payloads are redacted (no secrets, provider UIDs,
 emails or raw payloads). These are operational actions, not arbitrary business
 state overrides.
 
-### Code organisation [U-20 open]
+### Code organisation [U-20 resolved, 2026-12-09]
 
-The architecture recommendation (not yet an owner decision) is **one Jobs
-module with internal services**: a dispatcher, a handler registry and an admin
-query/trigger service, with handler implementations owned by their domain
-modules and **no separate deployment or worker**. Owner approval is pending
-(U-20).
+The owner decided **one Jobs module with internal services**: a dispatcher, a
+handler registry and an admin query/trigger service, with handler
+implementations owned by their domain modules and **no separate deployment or
+worker** (U-20 resolved).
 
 ---
 
@@ -911,8 +911,9 @@ third-party delivery provider. Firebase Authentication's essential emails
 - **Read state is per recipient:** `UNREAD` (`read_at IS NULL`) → `READ`
   (`read_at` set once); dismiss deletes the row. There is no shared read state.
 - Delivery means the row becomes visible through the principal-scoped read API;
-  there is no push. Notifications are UI/operational state, purged after a short
-  retention period and deleted when the account context closes; the audit log
+  there is no push. Notifications are UI/operational state, purged under an
+  admin-configurable retention (default 30 days, bounds 1–365, persisted in
+  `system_settings`) and deleted when the account context closes; the audit log
   remains the durable record.
 
 **Example - gallery-asset deletion fan-out.** An administrator deletes a gallery

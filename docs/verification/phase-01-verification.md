@@ -1,5 +1,13 @@
 # Phase 1 Verification Evidence
 
+> **Historical record (superseded).** This is Phase 1 verification evidence for
+> the Clerk-era implementation. It is not current target evidence. The confirmed
+> target is Firebase Authentication
+> ([ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md)); the
+> permanent keyed tombstone described below was superseded on 2026-12-08 (U-18:
+> temporary pending-deletion record only). Recorded command results are preserved
+> unchanged.
+
 This record contains only commands that were actually executed in this
 environment, with their observed outcomes. No browser journey, live Clerk
 dashboard check, or Docker/Compose runtime result is claimed as a Phase 1 pass.
@@ -78,8 +86,9 @@ automated Phase 1 pass.
   exercised successfully later in the day once the daemon became available. See
   `Post-execution verification (2026-11-17, Docker available)` below, which
   supersedes the original caveat.
-- Live Clerk dashboard configuration and the browser journeys remain manual/Phase 5
-  as stated above.
+- Live Clerk dashboard configuration and the browser journeys remain historical
+  manual/Phase 5 items as stated above; the target Firebase configuration check is
+  a separate manual owner action.
 - Pre-existing Vite+ format-check debt is recorded in
   `.planning/phases/01-platform-foundation-identity/deferred-items.md`; the format
   step is disabled in the enforced gate and is not claimed as passing.
@@ -146,11 +155,12 @@ running stack and real PostgreSQL:
 Compose build step actually executing. 18 files / 110 tests passed; lint
 0 errors.
 
-### Still outstanding
+### Still outstanding (historical Phase 1 items)
 - Live Clerk dashboard configuration — owner-only manual check (guidance:
-  `docs/identity/clerk-integration.md` → `Live Clerk verification procedure`).
-- Browser sign-up/sign-in/session-persistence/sign-out — Phase 5 deliverable;
-  no browser UI exists in Phase 1.
+  `docs/identity/clerk-integration.md` → `Live Clerk verification procedure`,
+  historical). The Firebase target has its own manual configuration check.
+- Browser sign-up/sign-in/session-persistence/sign-out — Phase 5 deliverable
+  under the Firebase target; no browser UI exists in Phase 1.
 
 ### Teardown
 The Compose stack was stopped and removed after verification (`docker compose
