@@ -35,13 +35,6 @@ export interface ProviderAccountDeletion {
   deleteProviderUser(firebaseUid: string): Promise<ProviderDeletionOutcome>;
 }
 
-/**
- * Deprecated interim token retained ONLY so the phase-01-acceptance suite
- * (rewritten by Plan 01.2-07, which deletes its legacy override) keeps
- * compiling during this wave. Removal lands with Plan 07.
- */
-export const PROVIDER_REVOCATION = Symbol('ProviderRevocation');
-
 /** Sweep / retry constants (D-05; named per CODING_CONVENTIONS). */
 export const DELETION_SWEEP_INTERVAL_MS = 60_000;
 export const DELETION_SWEEP_BATCH = 10;
