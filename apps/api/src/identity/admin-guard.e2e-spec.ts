@@ -22,6 +22,8 @@ import { CapabilityGuard } from '../common/authorization/capability.guard';
 import { PrismaService } from '../common/database/prisma.service';
 import { ApiExceptionFilter } from '../common/errors/api-exception.filter';
 import { ApiValidationPipe } from '../common/validation/validation.pipe';
+import { AdminAccountRepository } from './admin-account.repository';
+import { AdminAccountService } from './admin-account.service';
 import {
   createFakeFirebaseVerifier,
   validIdentity,
@@ -207,9 +209,19 @@ describe('AdminAuthGuard — principal separation (fixture route, real PostgreSQ
       store: prisma.store,
     } as unknown as PrismaService;
 
+    // The fixture controller lives in this root test module, so the route
+    // guard is provided here (with the overridden Prisma/verifier seams);
+    // the shipped AuthModule registration serves future Phase 6 modules.
     const moduleRef: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
       controllers: [AdminFixtureController],
+      providers: [
+        AdminAuthGuard,
+        AdminAccountRepository,
+        AdminAccountService,
+        { provide: FIREBASE_TOKEN_VERIFIER, useValue: verifier },
+        { provide: PrismaService, useValue: prismaForApp },
+      ],
     })
       .overrideProvider(PrismaService)
       .useValue(prismaForApp)

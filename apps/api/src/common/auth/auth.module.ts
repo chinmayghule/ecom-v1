@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { IdentityModule } from '../../identity/identity.module';
 import { CapabilityGuard } from '../authorization/capability.guard';
 import { FIREBASE_TOKEN_VERIFIER } from './auth.types';
+import { AdminAuthGuard } from './admin-auth.guard';
 import { ClerkAuthGuard } from './clerk-auth.guard';
 import { FirebaseAuthGuard } from './firebase-auth.guard';
 import { FirebaseTokenVerifierService } from './firebase-token-verifier';
@@ -33,15 +34,26 @@ export function buildCorsOptions(webOrigins: readonly string[]): ApiCorsOptions 
  *
  * ClerkAuthGuard/exports remain interim (Plans 03/06 remove the Clerk files);
  * the live global guard is FirebaseAuthGuard via FIREBASE_TOKEN_VERIFIER.
+ * AdminAuthGuard is provided here (not globally registered in main.ts): it
+ * needs both the verifier seam and IdentityModule's AdminAccountService,
+ * and IdentityModule cannot import this module without a cycle. No shipped
+ * route uses it in 1.2 — fixture routes only (D-12).
  */
 @Module({
   imports: [IdentityModule],
   providers: [
     { provide: FIREBASE_TOKEN_VERIFIER, useClass: FirebaseTokenVerifierService },
     FirebaseAuthGuard,
+    AdminAuthGuard,
     ClerkAuthGuard,
     CapabilityGuard,
   ],
-  exports: [FIREBASE_TOKEN_VERIFIER, FirebaseAuthGuard, ClerkAuthGuard, CapabilityGuard],
+  exports: [
+    FIREBASE_TOKEN_VERIFIER,
+    FirebaseAuthGuard,
+    AdminAuthGuard,
+    ClerkAuthGuard,
+    CapabilityGuard,
+  ],
 })
 export class AuthModule {}

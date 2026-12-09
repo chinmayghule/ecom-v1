@@ -39,7 +39,7 @@ export const PROVISIONING_REQUIRED_CODE = 'provisioning_required';
 export const EMAIL_NOT_VERIFIED_CODE = 'email_not_verified';
 
 /** Accept only an unambiguous single `Authorization: Bearer <token>` header. */
-function extractBearerToken(header: unknown): string {
+export function extractBearerToken(header: unknown): string {
   if (Array.isArray(header) || typeof header !== 'string') {
     throw new UnauthorizedException(AUTHENTICATION_FAILED);
   }
