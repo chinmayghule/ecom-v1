@@ -182,7 +182,9 @@ EMULATOR_LOG="${BASE_TMP}/ecom-v1-emulator-spec-$$.log"
 pnpm --filter @ecom-v1/api exec firebase emulators:exec --only auth --project demo-ecom-test "pnpm --filter @ecom-v1/api exec vitest run src/identity/firebase-emulator.e2e-spec.ts" 2>&1 | tee "$EMULATOR_LOG"
 # Fail loudly if the suite was skipped instead of running (D-14 proof).
 grep -q "firebase-emulator.e2e-spec.ts" "$EMULATOR_LOG" || die "emulator spec did not run"
-grep -Eq "Tests[[:space:]]+[1-9][0-9]* passed" "$EMULATOR_LOG" || die "emulator spec was skipped or ran no tests"
+# Strip ANSI escapes first: CI runners force color (FORCE_COLOR), which puts
+# SGR sequences between "Tests" and the count and defeats a plain grep.
+sed $'s/\033\\[[0-9;]*m//g' "$EMULATOR_LOG" | grep -Eq "Tests[[:space:]]+[1-9][0-9]* passed" || die "emulator spec was skipped or ran no tests"
 rm -f "$EMULATOR_LOG"
 EMULATOR_LOG=""
 
