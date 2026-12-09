@@ -6,6 +6,9 @@ import { AdminAuthGuard } from './admin-auth.guard';
 import { ClerkAuthGuard } from './clerk-auth.guard';
 import { FirebaseAuthGuard } from './firebase-auth.guard';
 import { FirebaseTokenVerifierService } from './firebase-token-verifier';
+import { PROVIDER_ACCOUNT_DELETION } from '../../identity/account-lifecycle.types';
+import { FirebaseAccountDeletionService } from '../../identity/firebase-account-deletion';
+import { DeletionSweepService } from '../../identity/deletion-sweep.service';
 
 export interface ApiCorsOptions {
   readonly origin: readonly string[];
@@ -47,6 +50,13 @@ export function buildCorsOptions(webOrigins: readonly string[]): ApiCorsOptions 
     AdminAuthGuard,
     ClerkAuthGuard,
     CapabilityGuard,
+    FirebaseAccountDeletionService,
+    { provide: PROVIDER_ACCOUNT_DELETION, useExisting: FirebaseAccountDeletionService },
+    // The durable deletion sweep lives here (same cycle reason as
+    // AdminAuthGuard): it needs the verifier-backed adapter, which
+    // IdentityModule cannot inject. User-data access comes from
+    // IdentityModule's exported AccountLifecycleRepository.
+    DeletionSweepService,
   ],
   exports: [
     FIREBASE_TOKEN_VERIFIER,
