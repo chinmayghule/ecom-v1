@@ -11,6 +11,7 @@ import { AppModule } from '../app.module';
 import {
   FIREBASE_TOKEN_VERIFIER,
   FirebaseAuthInvalidError,
+  FirebaseAuthUnavailableError,
   type VerifiedFirebaseIdentity,
 } from '../common/auth/auth.types';
 import { FirebaseAuthGuard } from '../common/auth/firebase-auth.guard';
@@ -18,20 +19,26 @@ import { CapabilityGuard } from '../common/authorization/capability.guard';
 import { PrismaService } from '../common/database/prisma.service';
 import { ApiExceptionFilter } from '../common/errors/api-exception.filter';
 import { ApiValidationPipe } from '../common/validation/validation.pipe';
-import { PROVIDER_REVOCATION } from '../identity/account-lifecycle.types';
 import { PrivateResourceFixtureModule } from './fixtures/private-resource.fixture';
 
 /**
- * Phase-level acceptance matrix. It composes the outcomes already proven by
- * the focused identity, capability, ownership and deletion suites into the
- * observable Phase 1 guarantees, against ONE real disposable PostgreSQL
- * database. No live Firebase credential, demo seed, sleep or skipped test is
- * used: the verifier is a deterministic claim seam and the provider
- * revocation port is stubbed, while the REAL IdentityService resolver, guards,
- * validation pipe, exception filter and AccountLifecycleService run.
+ * Phase-level acceptance matrix under Firebase (Plan 01.2-07, AUTH-01..06).
+ * It composes the outcomes already proven by the focused identity, admin,
+ * capability, ownership and deletion suites into the observable guarantees,
+ * against ONE real disposable PostgreSQL database. No live Firebase
+ * credential, demo seed, sleep or skipped test is used: a deterministic
+ * FIREBASE_TOKEN_VERIFIER fake (D-14) serves valid/invalid/expired/revoked/
+ * unavailable/unverified token classes, while the REAL guard chain,
+ * IdentityService, provisioning, validation pipe, exception filter and
+ * AccountLifecycleService run. The emulator spec (Plan 01.2-06) separately
+ * proves the real Admin SDK wiring; it is not duplicated here.
  *
- * Interim (Plan 01.2-06): fixtures swapped to the Firebase seam so the provider
- * purge could land; behavioral assertions are rewritten by Plan 01.2-07.
+ * Superseded Clerk-era rows are rewritten, not kept: GET never provisions
+ * or refreshes (403 provisioning_required / email_not_verified), an email
+ * allowlist grants nothing, admin authority is the AdminAccount row (an
+ * admin UID is rejected by ordinary provisioning, and an ordinary token is
+ * denied the capability-admin fixture route), and deletion is local-first
+ * (204 finalized / 202 pending, stale token denied).
  */
 
 const TOKEN_SUBJECTS: Readonly<Record<string, string>> = Object.freeze({
@@ -40,7 +47,12 @@ const TOKEN_SUBJECTS: Readonly<Record<string, string>> = Object.freeze({
   'other-token': 'sub-acceptance-other',
   'merchant-token': 'sub-acceptance-merchant',
   'brandnew-token': 'sub-acceptance-brandnew',
-  'adminnew-token': 'sub-acceptance-adminnew',
+  'adminacct-token': 'sub-acceptance-adminacct',
+  'unverified-token': 'sub-acceptance-unverified',
+  'pending-token': 'sub-acceptance-pending',
+  'unavailable-check-token': 'sub-acceptance-unavailable',
+  // Same Firebase user as customer-token; only the checkRevoked re-verification fails.
+  'revoked-check-token': 'sub-acceptance-customer',
 });
 
 function subjectFor(token: string): string {
@@ -56,6 +68,8 @@ interface MutableClaim {
 }
 
 let claims: Record<string, MutableClaim>;
+/** UIDs whose provider deleteUser must fail (drives the durable 202 path). */
+let providerDeleteFails: Set<string>;
 
 interface DisposableCluster {
   readonly url: string;
@@ -157,30 +171,53 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     process.env['CORS_ORIGINS'] = 'http://localhost:3000';
 
     const verifier = {
-      verifyIdToken: vi.fn(async (token: string): Promise<VerifiedFirebaseIdentity> => {
-        if (token === 'invalid-token' || token === 'missing-claim-token') {
-          throw new FirebaseAuthInvalidError('auth/invalid-id-token');
-        }
-        const firebaseUid = subjectFor(token);
-        const claim = claims[token];
-        if (claim === undefined) {
-          throw new FirebaseAuthInvalidError('auth/invalid-id-token');
-        }
-        return {
-          firebaseUid,
-          email: claim.email,
-          emailVerified: claim.emailVerified,
-        };
-      }),
+      verifyIdToken: vi.fn(
+        async (
+          token: string,
+          opts?: { readonly checkRevoked?: boolean },
+        ): Promise<VerifiedFirebaseIdentity> => {
+          if (token === 'invalid-token' || token === 'missing-claim-token') {
+            throw new FirebaseAuthInvalidError('auth/invalid-id-token');
+          }
+          if (token === 'expired-token') {
+            throw new FirebaseAuthInvalidError('auth/id-token-expired');
+          }
+          if (token === 'revoked-check-token' && opts?.checkRevoked === true) {
+            throw new FirebaseAuthInvalidError('auth/id-token-revoked');
+          }
+          if (token === 'unavailable-check-token' && opts?.checkRevoked === true) {
+            throw new FirebaseAuthUnavailableError('auth/internal-error');
+          }
+          const firebaseUid = subjectFor(token);
+          const claim = claims[token];
+          if (claim === undefined) {
+            throw new FirebaseAuthInvalidError('auth/invalid-id-token');
+          }
+          return {
+            firebaseUid,
+            email: claim.email,
+            emailVerified: claim.emailVerified,
+          };
+        },
+      ),
       getUser: vi.fn(async (uid: string) => {
         const token = Object.keys(TOKEN_SUBJECTS).find((key) => TOKEN_SUBJECTS[key] === uid);
         const claim = token !== undefined ? claims[token] : undefined;
         if (claim === undefined) {
           throw new FirebaseAuthInvalidError('auth/user-not-found');
         }
-        return { uid, email: claim.email, emailVerified: true, disabled: false };
+        return { uid, email: claim.email, emailVerified: claim.emailVerified, disabled: false };
       }),
-      deleteUser: vi.fn(async () => undefined),
+      // A successful provider deletion removes the Firebase user, so its
+      // tokens stop verifying — exactly as a real deleted account behaves.
+      deleteUser: vi.fn(async (uid: string) => {
+        if (providerDeleteFails.has(uid)) {
+          throw new FirebaseAuthUnavailableError('auth/internal-error');
+        }
+        for (const token of Object.keys(TOKEN_SUBJECTS)) {
+          if (TOKEN_SUBJECTS[token] === uid) delete claims[token];
+        }
+      }),
       revokeRefreshTokens: vi.fn(async () => undefined),
     };
 
@@ -189,14 +226,6 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     })
       .overrideProvider(FIREBASE_TOKEN_VERIFIER)
       .useValue(verifier)
-      .overrideProvider(PROVIDER_REVOCATION)
-      .useValue({
-        revoke: vi.fn(async () => ({
-          outcome: 'REVOKED' as const,
-          attempts: 1,
-          errorCode: null,
-        })),
-      })
       .compile();
 
     prisma = testModule.get(PrismaService);
@@ -213,8 +242,9 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
   });
 
   beforeEach(async () => {
-    // Claim values match the seeded local profiles so the resolver's routine
-    // profile refresh is a no-op until a test deliberately changes a claim.
+    providerDeleteFails = new Set<string>();
+    // Claim values match the seeded local profiles; the guard is read-only,
+    // so a test may deliberately diverge a claim to prove no refresh occurs.
     claims = {
       'owner-token': { emailVerified: true, email: 'owner@example.test', displayName: 'Owner' },
       'customer-token': {
@@ -230,13 +260,33 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
       },
       'brandnew-token': {
         emailVerified: true,
-        email: 'brandnew-token@example.test',
+        email: 'brandnew@example.test',
         displayName: 'New Customer',
       },
-      'adminnew-token': {
+      'adminacct-token': {
         emailVerified: true,
-        email: 'owner@example.test',
-        displayName: 'New Admin',
+        email: 'adminacct@example.test',
+        displayName: 'Platform Admin',
+      },
+      'unverified-token': {
+        emailVerified: false,
+        email: 'unverified@example.test',
+        displayName: 'Unverified',
+      },
+      'pending-token': {
+        emailVerified: true,
+        email: 'pending@example.test',
+        displayName: 'Pending',
+      },
+      'unavailable-check-token': {
+        emailVerified: true,
+        email: 'unavailable@example.test',
+        displayName: 'Unavailable',
+      },
+      'revoked-check-token': {
+        emailVerified: true,
+        email: 'customer@example.test',
+        displayName: 'Customer',
       },
     };
 
@@ -286,6 +336,18 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     otherId = other.id;
     merchantId = merchant.id;
 
+    // A deletion-marked local identity: ordinary access is denied (401)
+    // before any provisioning/email branch, with no re-provisioning path.
+    await prisma.user.create({
+      data: {
+        firebaseUid: subjectFor('pending-token'),
+        email: null,
+        displayName: null,
+        lifecycleStatus: 'DELETION_PENDING',
+      },
+      select: { id: true },
+    });
+
     const ownerStore = await prisma.store.create({
       data: { ownerUserId: ownerId, name: 'Owner Store' },
       select: { id: true },
@@ -321,6 +383,67 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
       .get('/users/me')
       .set('Authorization', 'Bearer missing-claim-token')
       .expect(401);
+    await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer expired-token')
+      .expect(401);
+  });
+
+  it('denies unverified, unprovisioned, pending-deletion and unavailable-check identities with distinct stable codes', async () => {
+    // Unverified email is reported before provisioning state (D-07).
+    const unverified = await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer unverified-token')
+      .expect(403);
+    expect(unverified.body.code).toBe('email_not_verified');
+    const unverifiedProvision = await request(app.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer unverified-token')
+      .send({ displayName: 'Unverified' })
+      .expect(403);
+    expect(unverifiedProvision.body.code).toBe('email_not_verified');
+    expect(
+      await prisma.user.count({ where: { firebaseUid: subjectFor('unverified-token') } }),
+    ).toBe(0);
+
+    // Verified but unprovisioned: distinct provisioning_required code.
+    const unprovisioned = await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer brandnew-token')
+      .expect(403);
+    expect(unprovisioned.body.code).toBe('provisioning_required');
+
+    // Pending deletion (suspended/closed-equivalent local state): 401, and
+    // provisioning over it is refused rather than resurrecting the account.
+    await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer pending-token')
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer pending-token')
+      .send({ displayName: 'Pending' })
+      .expect(401);
+
+    // A required checkRevoked re-verification that is unavailable fails
+    // closed with 503 and creates nothing (D-18).
+    await request(app.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer unavailable-check-token')
+      .send({ displayName: 'Unavailable' })
+      .expect(503);
+    expect(
+      await prisma.user.count({
+        where: { firebaseUid: subjectFor('unavailable-check-token') },
+      }),
+    ).toBe(0);
+
+    // Revoked where checkRevoked is required (deletion): 401 — covered in
+    // the deletion matrix test below; here the ordinary read still passes.
+    await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer customer-token')
+      .expect(200);
   });
 
   it('rejects malformed resource input and unknown body fields at the boundary', async () => {
@@ -369,35 +492,83 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     expect(foreign.body).not.toHaveProperty('status');
   });
 
-  it('provisions a first-time verified identity without granting admin', async () => {
-    const response = await request(app.getHttpServer())
+  it('GET never provisions; explicit provision creates once (201) then returns the existing profile (200)', async () => {
+    // Read-only resolution: a verified identity creates no row via GET.
+    const denied = await request(app.getHttpServer())
       .get('/users/me')
       .set('Authorization', 'Bearer brandnew-token')
-      .expect(200);
-    expect(response.body.email).toBe('brandnew-token@example.test');
-    expect(response.body.displayName).toBe('New Customer');
-    expect(response.body.capabilities).not.toContain('ADMIN');
-    const created = await prisma.user.findUniqueOrThrow({
+      .expect(403);
+    expect(denied.body.code).toBe('provisioning_required');
+    expect(
+      await prisma.user.count({ where: { firebaseUid: subjectFor('brandnew-token') } }),
+    ).toBe(0);
+
+    const created = await request(app.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer brandnew-token')
+      .send({ displayName: 'New Customer' })
+      .expect(201);
+    expect(created.body).toMatchObject({
+      email: 'brandnew@example.test',
+      displayName: 'New Customer',
+      capabilities: ['CUSTOMER'],
+    });
+    expect(created.body.capabilities).not.toContain('ADMIN');
+    const row = await prisma.user.findUniqueOrThrow({
       where: { firebaseUid: subjectFor('brandnew-token') },
       include: { capabilities: true },
     });
-    expect(created.capabilities.map((row) => row.capability)).toEqual(['CUSTOMER']);
-  });
+    expect(row.capabilities.map((capability) => capability.capability)).toEqual(['CUSTOMER']);
 
-  it('grants admin only on first create from an allowlisted verified email', async () => {
-    const first = await request(app.getHttpServer())
-      .get('/users/me')
-      .set('Authorization', 'Bearer adminnew-token')
+    const repeat = await request(app.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer brandnew-token')
+      .send({ displayName: 'New Customer' })
       .expect(200);
-    expect(first.body.capabilities).toContain('ADMIN');
-    const created = await prisma.user.findUniqueOrThrow({
-      where: { firebaseUid: subjectFor('adminnew-token') },
-      include: { capabilities: true },
-    });
-    expect(created.capabilities.map((row) => row.capability)).toContain('ADMIN');
+    expect(repeat.body.id).toBe(created.body.id);
+    expect(await prisma.user.count({ where: { firebaseUid: subjectFor('brandnew-token') } })).toBe(
+      1,
+    );
+
+    // Provision -> profile -> capability-gated route end to end (fake seam);
+    // the customer is still denied the admin fixture route.
+    await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer brandnew-token')
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/private/admin/action')
+      .set('Authorization', 'Bearer brandnew-token')
+      .expect(403);
   });
 
-  it('refreshes email and profile on return without mutating roles', async () => {
+  it('rejects ordinary provisioning for an AdminAccount UID; no email grants ADMIN', async () => {
+    // Admin authority is the AdminAccount row (D-10/D-11), never an email
+    // allowlist: an admin UID must not become an ordinary user (both
+    // directions are also proven in admin-guard.e2e-spec.ts).
+    await prisma.adminAccount.create({
+      data: {
+        firebaseUid: subjectFor('adminacct-token'),
+        email: 'adminacct@example.test',
+      },
+    });
+    const provisionDenied = await request(app.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer adminacct-token')
+      .send({ displayName: 'Platform Admin' })
+      .expect(403);
+    expect(provisionDenied.body.code).toBe('provisioning_required');
+    const readDenied = await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer adminacct-token')
+      .expect(403);
+    expect(readDenied.body.code).toBe('provisioning_required');
+    expect(
+      await prisma.user.count({ where: { firebaseUid: subjectFor('adminacct-token') } }),
+    ).toBe(0);
+  });
+
+  it('returns the stored profile without refreshing from token claims or mutating roles', async () => {
     const before = await request(app.getHttpServer())
       .get('/users/me')
       .set('Authorization', 'Bearer customer-token')
@@ -405,8 +576,9 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     expect(before.body.email).toBe('customer@example.test');
     expect(before.body.capabilities).not.toContain('ADMIN');
 
-    // A returning account whose email now matches the allowlist must not gain
-    // admin: the policy runs only in the first-create branch (D-04).
+    // Even if the token claim now diverges (email/profile change at the
+    // provider), the read-only resolver returns local state as stored:
+    // no refresh, no role mutation, no admin grant from a claim (D-06).
     claims['customer-token'] = {
       emailVerified: true,
       email: 'owner@example.test',
@@ -416,11 +588,7 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
       .get('/users/me')
       .set('Authorization', 'Bearer customer-token')
       .expect(200);
-    expect(after.body).toMatchObject({
-      id: before.body.id,
-      email: 'owner@example.test',
-      displayName: 'Renamed Customer',
-    });
+    expect(after.body).toEqual(before.body);
     expect(after.body.capabilities).not.toContain('ADMIN');
   });
 
@@ -444,45 +612,82 @@ describe('Phase 1 acceptance matrix (real PostgreSQL)', () => {
     expect(JSON.stringify(user)).not.toContain(subjectFor('customer-token'));
   });
 
-  it('stages merchant closure for obligations and finalizes once they resolve', async () => {
-    const accepted = await request(app.getHttpServer())
-      .delete('/users/me')
-      .set('Authorization', 'Bearer merchant-token')
-      .expect(202);
-    expect(accepted.body).toMatchObject({
-      code: 'CLOSURE_ACCEPTED',
-      lifecycleStatus: 'CLOSURE_ACCEPTED',
-    });
-
-    const pending = await prisma.user.findUniqueOrThrow({ where: { id: merchantId } });
-    expect(pending.lifecycleStatus).toBe('CLOSURE_ACCEPTED');
-    expect(pending.email).not.toBeNull();
-    expect(await prisma.pendingDeletion.count()).toBe(0);
-    const stores = await prisma.store.findMany({ where: { ownerUserId: merchantId } });
-    expect(stores.every((store) => store.status === 'CLOSED')).toBe(true);
-
-    await prisma.order.update({
-      where: { id: inFlightOrderId },
-      data: { status: 'DELIVERED' },
-    });
+  it('deletes a merchant account local-first (204) while retaining store and order records', async () => {
+    // Root-identity deletion no longer stages obligation closure (that is
+    // Customer/Merchant *context* closure, Phases 2-3 per ADR-012): the
+    // local denial commits first, the provider delete succeeds, and the
+    // identity finalizes ANONYMIZED with records retained for audit/FKs.
     await request(app.getHttpServer())
       .delete('/users/me')
       .set('Authorization', 'Bearer merchant-token')
       .expect(204);
+
     const finalized = await prisma.user.findUniqueOrThrow({ where: { id: merchantId } });
     expect(finalized.lifecycleStatus).toBe('ANONYMIZED');
+    expect(finalized.email).toBeNull();
+    expect(finalized.displayName).toBeNull();
     expect(finalized.firebaseUid).toBeNull();
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+
+    const store = await prisma.store.findFirstOrThrow({ where: { ownerUserId: merchantId } });
+    expect(store.name).toBe('Merchant Store');
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: inFlightOrderId } });
+    expect(order.buyerUserId).toBe(otherId);
+    expect(order.status).toBe('PAID');
   });
 
-  it('denies a copied still-valid token after deletion and never re-provisions', async () => {
+  it('returns 202 with local denial retained when provider deletion fails; stale token is denied', async () => {
+    providerDeleteFails.add(subjectFor('other-token'));
+    const accepted = await request(app.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer other-token')
+      .expect(202);
+    expect(accepted.body).toMatchObject({
+      code: 'DELETION_PENDING',
+      lifecycleStatus: 'DELETION_PENDING',
+    });
+
+    // Local access is already denied and the pending row is durable; the
+    // provider failure never rolls the local denial back (D-13).
+    const pending = await prisma.user.findUniqueOrThrow({ where: { id: otherId } });
+    expect(pending.lifecycleStatus).toBe('DELETION_PENDING');
+    expect(pending.email).toBeNull();
+    expect(pending.firebaseUid).toBe(subjectFor('other-token'));
+    expect(
+      await prisma.pendingDeletion.count({ where: { userId: otherId } }),
+    ).toBe(1);
+    await request(app.getHttpServer())
+      .get('/users/me')
+      .set('Authorization', 'Bearer other-token')
+      .expect(401);
+  });
+
+  it('denies a revoked-check token on deletion (401, no transaction) and a copied token after deletion', async () => {
+    // checkRevoked is required on DELETE (D-18): a revoked token fails
+    // closed before any deletion transaction, leaving rows unchanged.
+    await request(app.getHttpServer())
+      .delete('/users/me')
+      .set('Authorization', 'Bearer revoked-check-token')
+      .expect(401);
+    const untouched = await prisma.user.findUniqueOrThrow({ where: { id: customerId } });
+    expect(untouched.lifecycleStatus).toBe('ACTIVE');
+    expect(await prisma.pendingDeletion.count()).toBe(0);
+
     const before = await prisma.user.count();
     await request(app.getHttpServer())
       .delete('/users/me')
       .set('Authorization', 'Bearer customer-token')
       .expect(204);
+    // The provider user is gone, so the copied token no longer verifies
+    // and can never re-provision a local row.
     await request(app.getHttpServer())
       .get('/users/me')
       .set('Authorization', 'Bearer customer-token')
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/users/me/provision')
+      .set('Authorization', 'Bearer customer-token')
+      .send({ displayName: 'Customer' })
       .expect(401);
     expect(await prisma.user.count()).toBe(before);
     expect(
