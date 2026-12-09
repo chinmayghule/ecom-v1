@@ -4,7 +4,7 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 stopped_at: Phase 1.2 context gathered
-last_updated: "2026-12-09T08:40:52.856Z"
+last_updated: "2026-12-09T08:47:01.785Z"
 last_activity: 2026-12-09
 progress:
   total_phases: 9
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 01.2 (baseline-reconciliation-firebase-migration) — EXECUTING
-Plan: 6 of 8
+Plan: 7 of 8
 Status: Ready to execute
 Last activity: 2026-12-09
 
@@ -63,6 +63,7 @@ Progress: [██████░░░░] 64%
 | Phase 01.2 P03 | ~5min | 2 tasks | 15 files |
 | Phase 01.2 P04 | ~35min | 2 tasks | 11 files |
 | Phase 01.2 P05 | ~25min | 2 tasks | 15 files |
+| Phase 01.2 P06 | 35min | 2 tasks | 28 files |
 
 ## Accumulated Context
 
@@ -113,6 +114,7 @@ Recent decisions affecting current work:
 - [Phase ?]: 01.2-04: BOOTSTRAP_ADMIN_EMAIL first-boot-only (count>0 early return); AdminAccount row sole admin authority; AdminAuthGuard attaches adminAccount only, checkRevoked fail-closed 503
 - [Phase 01.2]: 01.2-05 local-first deletion: checkRevoked+getUser at service entry before tx (401 revoked / 503 unavailable); one post-commit sync attempt decides 204 ANONYMIZED vs 202 DELETION_PENDING; provider failure never rolls back
 - [Phase 01.2]: 01.2-05 deletion sweep in-process (60s unref interval, single-flight, bootstrap drain, capped backoff+jitter, lease claim); handler local userId only; adapter+sweep in AuthModule; lifecycle 6 interim failures resolved, 9 acceptance remain for 06/07
+- [Phase ?]: 01.2-06: emulator spec proves real Admin SDK (4/4 via emulators:exec); Clerk fully purged from runtime/config/tests, grep gate zero; acceptance behavioral rewrite remains Plan 07 (5 failures)
 
 ### Pending Todos
 
@@ -139,6 +141,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T08:40:06.950Z
+Last session: 2026-12-09T08:46:48.731Z
 Stopped at: Phase 1.2 context gathered
 Resume file: None

@@ -89,7 +89,7 @@ Plans:
 - [x] 01.2-03-PLAN.md — Read-only guard (no auto-provisioning), locked 401/403 codes, explicit POST /users/me/provision (D-06, D-07, AUTH-01/04)
 - [x] 01.2-04-PLAN.md — AdminAccount bootstrap-only env seed, AdminAuthGuard principal separation, last-admin guard; fixture routes only (D-11, D-12, AUTH-05)
 - [x] 01.2-05-PLAN.md — Local-first deletion (204/202), orphan placeholder, durable 60s pending-deletion sweep (D-05, D-13, AUTH-06)
-- [ ] 01.2-06-PLAN.md — Firebase Auth emulator spec (real Admin SDK) in verify gate; purge Clerk from runtime/config/Compose/CI/tests (D-14, D-16)
+- [x] 01.2-06-PLAN.md — Firebase Auth emulator spec (real Admin SDK) in verify gate; purge Clerk from runtime/config/Compose/CI/tests (D-14, D-16)
 - [ ] 01.2-07-PLAN.md — OpenAPI Firebase contract + deterministic baseline; role-matrix/acceptance completion (D-20, AUTH-01..06)
 - [ ] 01.2-08-PLAN.md — Docs slice: identity/ops docs to Firebase, Clerk historical, ADR-002 bootstrap addendum, GIT_WORKFLOW 1.2 exception (D-21, D-04)
 
@@ -291,7 +291,7 @@ Notes:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Platform Foundation & Identity | 9/9 | Complete   | 2026-11-17 |
-| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 5/8 | In Progress|  |
+| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 6/8 | In Progress|  |
 | 2. Gallery, Stores & Catalogue | 0/TBD | Not started | - |
 | 3. Cart, Checkout, Payments & Orders | 0/TBD | Not started | - |
 | 3.1. In-App Notifications (Backend) (INSERTED) | 0/TBD | Not started | - |
