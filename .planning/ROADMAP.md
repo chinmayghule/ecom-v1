@@ -81,7 +81,7 @@ Notes:
   8. Hybrid session revocation is enforced: local account-state checks on every protected request, Firebase revocation checks on admin routes and sensitive operations, fail closed when a required privileged check is unavailable.
   9. API integration and role-matrix tests prove customer, merchant and admin authentication/authorization under Firebase, including cross-tenant denial; the OpenAPI contract and generated client reflect the new auth surface.
 
-**Plans**: 8 plans (sequential per D-04 — one PR per plan, <1,000 lines each; Gate 0 satisfied per D-01, no web client per D-03/Phase 5)
+**Plans**: 11 plans (8 original + 3 gap-closure plans 09–11 from VERIFICATION.md; sequential per D-04 — one PR per plan, <1,000 lines each; Gate 0 satisfied per D-01, no web client per D-03/Phase 5)
 
 Plans:
 - [x] 01.2-01-PLAN.md — Workstream A conformity report (A1–A13, baseline 410430a) + blocking owner approval of firebase-admin@14.5.1 / firebase-tools exact pins (D-15, D-19)
@@ -92,6 +92,9 @@ Plans:
 - [x] 01.2-06-PLAN.md — Firebase Auth emulator spec (real Admin SDK) in verify gate; purge Clerk from runtime/config/Compose/CI/tests (D-14, D-16)
 - [x] 01.2-07-PLAN.md — OpenAPI Firebase contract + deterministic baseline; role-matrix/acceptance completion (D-20, AUTH-01..06)
 - [x] 01.2-08-PLAN.md — Docs slice: identity/ops docs to Firebase, Clerk historical, ADR-002 bootstrap addendum, GIT_WORKFLOW 1.2 exception (D-21, D-04)
+- [ ] 01.2-09-PLAN.md — Gap closure (HIGH-01 + MEDIUM-04): Compose boots (NODE_ENV=development), fail-closed env validation, Compose-boot smoke in verify gate
+- [ ] 01.2-10-PLAN.md — Gap closure (HIGH-02 + MEDIUM-01/02/05): remove ordinary ADMIN capability everywhere (migration 0003), advisory-lock bootstrap/last-admin, AppConfig bootstrap email
+- [ ] 01.2-11-PLAN.md — Gap closure (HIGH-03 + MEDIUM-03 + SC2/A3): admin-UID DELETE 403, P2002-retry orphan deletion, CONFORMITY A3 discharge note
 
 Notes:
 - **Gate 0.** The documentation baseline branch (`experiment/gsd-reconciliation-2026-12-09`) is merged before any Workstream work starts.
