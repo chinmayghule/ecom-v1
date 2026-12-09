@@ -4,7 +4,7 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 stopped_at: Phase 1.2 context gathered
-last_updated: "2026-12-09T08:17:26.048Z"
+last_updated: "2026-12-09T08:17:44.326Z"
 last_activity: 2026-12-09
 progress:
   total_phases: 9
@@ -58,6 +58,7 @@ Progress: [██████░░░░] 64%
 | Phase 01 P07 | 9min | 3 tasks | 18 files |
 | Phase 01 P08 | 12min | 3 tasks | 12 files |
 | Phase 01 P09 | 15min | 3 tasks | 12 files |
+| Phase 01.2 P01 | ~10min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -102,6 +103,7 @@ Recent decisions affecting current work:
 - [Phase 01]: Staged-closure states stay authenticated for restricted completion while only ANONYMIZED identities are denied locally — Owner resolution requires completion/refund access until obligations resolve; the keyed tombstone is checked before provisioning
 - [Phase 01]: CI and local converge on one pnpm run verify:phase-01 gate; generate the Prisma client and run strict typecheck explicitly because pnpm install scripts are disabled — Clean committed snapshot must build and pass without local-only generated artifacts; vp check provides lint only
 - [Phase 01]: Vite+ format debt is recorded in deferred-items.md, not mass-reformatted; the enforced check runs lint with strict typecheck as an explicit API step — Pre-existing formatting differences are out of scope for the integration-proof plan and touch owner-managed files
+- [Phase ?]: [01.2-01] firebase-admin@14.5.1 + firebase-tools@15.37.0 exact pins owner-approved 2026-12-09 per ADR-016 age rule; nothing installed in Plan 01
 
 ### Pending Todos
 
