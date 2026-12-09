@@ -535,6 +535,34 @@ describe('account deletion lifecycle — local-first (real PostgreSQL)', () => {
     ).toBe(1);
   });
 
+  it('concurrent provisioned-user deletions append exactly one transition event (WR-06)', async () => {
+    // Repository-level double-beginDeletion on the ACTIVE provisioned alice:
+    // both calls can read ACTIVE before either commits, but only the
+    // predicate winner (count=1) may append the transition audit event.
+    const repository = new AccountLifecycleRepository(prisma);
+    const [first, second] = await Promise.all([
+      repository.beginDeletion('uid-alice'),
+      repository.beginDeletion('uid-alice'),
+    ]);
+    expect(first.userId).toBe(aliceId);
+    expect(second.userId).toBe(aliceId);
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: aliceId } });
+    expect(user.lifecycleStatus).toBe('DELETION_PENDING');
+    expect(user.email).toBeNull();
+    expect(user.displayName).toBeNull();
+    expect(await prisma.pendingDeletion.count({ where: { userId: aliceId } })).toBe(1);
+    expect(
+      await prisma.lifecycleEvent.count({
+        where: {
+          userId: aliceId,
+          eventType: 'PROFILE_ANONYMIZED',
+          outcome: 'DELETION_PENDING',
+        },
+      }),
+    ).toBe(1);
+  });
+
   it('accepts no client-supplied target: another user deletes only themselves', async () => {
     const rejection = await request(app!.getHttpServer())
       .delete('/users/me')

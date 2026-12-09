@@ -244,7 +244,13 @@ describe('AccountLifecycleRepository.beginDeletion — P2002 whole-transaction r
       user: {
         findUnique: vi.fn(async () => existing),
         create: vi.fn(createImpl),
-        updateMany: vi.fn(async () => ({ count: 1 })),
+        // Predicate-faithful stub (WR-06): count=1 only when the row still
+        // matches the update's lifecycleStatus predicate at write time.
+        updateMany: vi.fn(
+          async (args: { where: { lifecycleStatus?: string } }) => ({
+            count: existing?.lifecycleStatus === args.where.lifecycleStatus ? 1 : 0,
+          }),
+        ),
       },
       pendingDeletion: { upsert: vi.fn(async () => ({})) },
       lifecycleEvent: { create: vi.fn(async () => ({})) },
@@ -270,6 +276,27 @@ describe('AccountLifecycleRepository.beginDeletion — P2002 whole-transaction r
     expect(transaction).toHaveBeenCalledTimes(2);
     expect(winnerTx.pendingDeletion.upsert).toHaveBeenCalledTimes(1);
     expect(winnerTx.lifecycleEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('WR-06 stale ACTIVE read + predicate count=0 (concurrent loser) appends no second transition event', async () => {
+    // Loser read the row as ACTIVE before the winner committed; its
+    // updateMany re-evaluates ACTIVE against the winner's DELETION_PENDING
+    // row and matches nothing. transitioned must follow the count, not the
+    // stale read.
+    const loserTx = txStub({ id: 'user-1', lifecycleStatus: 'ACTIVE' }, async () => {
+      throw new Error('unreachable: existing-user branch');
+    });
+    loserTx.user.updateMany.mockResolvedValue({ count: 0 });
+    const transaction = vi.fn(async (callback: (t: unknown) => Promise<unknown>) =>
+      callback(loserTx),
+    );
+    const repository = new AccountLifecycleRepository({ $transaction: transaction } as never);
+
+    const result = await repository.beginDeletion(UID);
+
+    expect(result).toEqual({ userId: 'user-1' });
+    expect(loserTx.pendingDeletion.upsert).toHaveBeenCalledTimes(1);
+    expect(loserTx.lifecycleEvent.create).not.toHaveBeenCalled();
   });
 
   it('exhausts the retry budget and then propagates the last P2002', async () => {

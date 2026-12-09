@@ -74,15 +74,22 @@ export class AccountLifecycleRepository {
             transitioned = true;
           } else {
             userId = existing.id;
+            // WR-06: derive `transitioned` from the update's OWN predicate,
+            // not the stale read above. Two concurrent calls can both read
+            // ACTIVE; the loser's updateMany blocks on the row lock and
+            // re-evaluates `lifecycleStatus: 'ACTIVE'` against the winner's
+            // committed DELETION_PENDING row, so count=0 and no second
+            // transition event is appended. DELETION_PENDING rows need no
+            // profile change — the transition already cleared them atomically.
             const updated = await tx.user.updateMany({
-              where: { id: userId, lifecycleStatus: { in: ['ACTIVE', 'DELETION_PENDING'] } },
+              where: { id: userId, lifecycleStatus: 'ACTIVE' },
               data: {
                 lifecycleStatus: 'DELETION_PENDING',
                 email: null,
                 displayName: null,
               },
             });
-            transitioned = updated.count > 0 && existing.lifecycleStatus !== 'DELETION_PENDING';
+            transitioned = updated.count === 1;
           }
 
           await tx.pendingDeletion.upsert({
