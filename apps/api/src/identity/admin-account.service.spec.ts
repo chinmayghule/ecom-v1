@@ -112,6 +112,9 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
     process.env['DIRECT_URL'] = databaseUrl;
     process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
     process.env['CORS_ORIGINS'] = 'http://localhost:3000';
+    // Emulator host satisfies the fail-closed credential rule (MEDIUM-04c)
+    // for this disposable-DB harness; token verification uses fakes/emulator.
+    process.env['FIREBASE_AUTH_EMULATOR_HOST'] = '127.0.0.1:9099';
     prisma = new PrismaService();
     await prisma.onModuleInit();
     repository = new AdminAccountRepository(prisma);

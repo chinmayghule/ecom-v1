@@ -138,6 +138,9 @@ describe('account deletion lifecycle — local-first (real PostgreSQL)', () => {
     process.env['DIRECT_URL'] = databaseUrl;
     process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
     process.env['CORS_ORIGINS'] = 'http://localhost:3000';
+    // Emulator host satisfies the fail-closed credential rule (MEDIUM-04c);
+    // token verification below uses the fake seam.
+    process.env['FIREBASE_AUTH_EMULATOR_HOST'] = '127.0.0.1:9099';
 
     prisma = new PrismaService();
     await prisma.onModuleInit();

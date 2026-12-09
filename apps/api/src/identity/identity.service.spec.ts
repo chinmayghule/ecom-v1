@@ -119,6 +119,8 @@ beforeAll(async () => {
   process.env['DIRECT_URL'] = databaseUrl;
   process.env['FIREBASE_PROJECT_ID'] = 'demo-ecom-test';
   process.env['CORS_ORIGINS'] = 'http://localhost:3000';
+  // Emulator host satisfies the fail-closed credential rule (MEDIUM-04c).
+  process.env['FIREBASE_AUTH_EMULATOR_HOST'] = '127.0.0.1:9099';
   prisma = new PrismaService();
   await prisma.onModuleInit();
   service = new IdentityService(new IdentityRepository(prisma));
