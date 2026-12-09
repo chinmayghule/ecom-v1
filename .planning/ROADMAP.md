@@ -17,7 +17,7 @@ This roadmap delivers Stage 1 of the marketplace-lite e-commerce application: a 
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
 - [x] **Phase 1: Platform Foundation & Identity** - Runnable monorepo + Docker/CI foundation; verified Clerk sessions become local users with server-enforced roles and account lifecycle (completed 2026-11-17; Clerk implementation is historical, migrated by Phase 1.2)
-- [ ] **Phase 1.2 (INSERTED): Baseline Reconciliation & Firebase Migration** - Merge the docs baseline, audit code conformity, and migrate the Phase 1 Clerk identity subsystem to Firebase Authentication while keeping backend-enforced authorization and account lifecycle
+- [x] **Phase 1.2 (INSERTED): Baseline Reconciliation & Firebase Migration** - Merge the docs baseline, audit code conformity, and migrate the Phase 1 Clerk identity subsystem to Firebase Authentication while keeping backend-enforced authorization and account lifecycle (completed 2026-12-09)
 - [ ] **Phase 2: Gallery, Stores & Catalogue (Backend)** - Image gallery, merchant self-onboarding, product/inventory management and category governance at the API level
 - [ ] **Phase 3: Cart, Checkout, Payments & Orders (Backend)** - The transaction core: persistent carts, backend-authoritative totals, atomic inventory, deterministic mock payment, order lifecycle
 - [ ] **Phase 3.1 (INSERTED): In-App Notifications (Backend)** - Principal-scoped persistent inbox, deduplicated server-derived creation, durable fan-out and retention for Customers, Merchants and Admins
@@ -91,7 +91,7 @@ Plans:
 - [x] 01.2-05-PLAN.md — Local-first deletion (204/202), orphan placeholder, durable 60s pending-deletion sweep (D-05, D-13, AUTH-06)
 - [x] 01.2-06-PLAN.md — Firebase Auth emulator spec (real Admin SDK) in verify gate; purge Clerk from runtime/config/Compose/CI/tests (D-14, D-16)
 - [x] 01.2-07-PLAN.md — OpenAPI Firebase contract + deterministic baseline; role-matrix/acceptance completion (D-20, AUTH-01..06)
-- [ ] 01.2-08-PLAN.md — Docs slice: identity/ops docs to Firebase, Clerk historical, ADR-002 bootstrap addendum, GIT_WORKFLOW 1.2 exception (D-21, D-04)
+- [x] 01.2-08-PLAN.md — Docs slice: identity/ops docs to Firebase, Clerk historical, ADR-002 bootstrap addendum, GIT_WORKFLOW 1.2 exception (D-21, D-04)
 
 Notes:
 - **Gate 0.** The documentation baseline branch (`experiment/gsd-reconciliation-2026-12-09`) is merged before any Workstream work starts.
@@ -291,7 +291,7 @@ Notes:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Platform Foundation & Identity | 9/9 | Complete   | 2026-11-17 |
-| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 7/8 | In Progress|  |
+| 1.2. Baseline Reconciliation & Firebase Migration (INSERTED) | 8/8 | Complete   | 2026-12-09 |
 | 2. Gallery, Stores & Catalogue | 0/TBD | Not started | - |
 | 3. Cart, Checkout, Payments & Orders | 0/TBD | Not started | - |
 | 3.1. In-App Notifications (Backend) (INSERTED) | 0/TBD | Not started | - |
