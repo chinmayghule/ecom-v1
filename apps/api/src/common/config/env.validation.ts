@@ -134,32 +134,50 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   // The Auth emulator accepts unsigned tokens by design (Pitfall 3 /
-  // threat T-1.2-02): it must never be reachable in production.
+  // threat T-1.2-02): it must never be reachable in production. Compare the
+  // normalized NODE_ENV so case/whitespace variants cannot bypass the guard.
+  const normalizedNodeEnv = parsed.NODE_ENV?.trim().toLowerCase();
   const emulatorHost = parsed.FIREBASE_AUTH_EMULATOR_HOST?.trim();
   if (emulatorHost !== undefined) {
     if (!EMULATOR_HOST_PATTERN.test(emulatorHost)) {
       throw new ConfigurationError(['FIREBASE_AUTH_EMULATOR_HOST']);
     }
-    if (parsed.NODE_ENV === 'production') {
+    if (normalizedNodeEnv === 'production') {
       throw new ConfigurationError(['FIREBASE_AUTH_EMULATOR_HOST']);
     }
   }
 
-  // Service-account secret, when supplied, must at least be a JSON object.
-  // Its value is never logged or echoed.
+  // Service-account secret, when supplied, must be a JSON object with the
+  // fields the Admin SDK needs, for this project. Its value is never logged
+  // or echoed; failures name only the variable.
   const serviceAccountJson = parsed.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (serviceAccountJson !== undefined) {
     let valid = false;
     try {
       const value: unknown = JSON.parse(serviceAccountJson);
-      valid =
-        value !== null && typeof value === 'object' && !Array.isArray(value);
+      if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        const record = value as Record<string, unknown>;
+        const nonEmptyString = (field: unknown): field is string =>
+          typeof field === 'string' && field.trim().length > 0;
+        valid =
+          nonEmptyString(record['private_key']) &&
+          nonEmptyString(record['client_email']) &&
+          nonEmptyString(record['project_id']) &&
+          record['project_id'].trim() === parsed.FIREBASE_PROJECT_ID.trim();
+      }
     } catch {
       valid = false;
     }
     if (!valid) {
       throw new ConfigurationError(['FIREBASE_SERVICE_ACCOUNT_JSON']);
     }
+  }
+
+  // Without an emulator host or credentials the verifier could only
+  // initialize credential-less and fail obscurely on privileged calls:
+  // fail closed at startup instead (MEDIUM-04c).
+  if (emulatorHost === undefined && serviceAccountJson === undefined) {
+    throw new ConfigurationError(['FIREBASE_SERVICE_ACCOUNT_JSON']);
   }
 
   const bootstrapAdminEmail = parsed.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();

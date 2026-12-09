@@ -20,6 +20,9 @@ const VALID_ENV: NodeJS.ProcessEnv = {
   FIREBASE_PROJECT_ID: 'demo-ecom-test',
   CORS_ORIGINS: 'http://localhost:3000',
   BOOTSTRAP_ADMIN_EMAIL: 'Owner@Example.test',
+  // Satisfies the fail-closed credential rule (MEDIUM-04c); NODE_ENV is
+  // unset here, so the normalized production guard does not fire.
+  FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
 };
 
 function valueFree(message: string): boolean {

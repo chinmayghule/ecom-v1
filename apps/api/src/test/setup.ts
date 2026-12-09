@@ -32,8 +32,13 @@ const OPTIONAL_ENV_KEYS_TO_CLEAR = [
 // The emulator host is harness-provided (firebase emulators:exec sets it for
 // the firebase-emulator spec): preserve a value present at load time instead
 // of clearing it, so that one suite can run against the real emulator. When
-// it is absent (every ordinary run) it stays absent.
+// it is absent (every ordinary run) default to a local emulator host so the
+// strengthened fail-closed env validation still yields a valid test config
+// (NODE_ENV=test here, so the production emulator guard does not fire).
+// The emulator spec captured its own load-time value above this setup's
+// per-test defaults, so its skip behaviour is unaffected.
 const ORIGINAL_EMULATOR_HOST = process.env['FIREBASE_AUTH_EMULATOR_HOST'];
+const DEFAULT_EMULATOR_HOST = '127.0.0.1:9099';
 
 beforeEach(() => {
   for (const [key, value] of Object.entries(TEST_ENV_DEFAULTS)) {
@@ -42,11 +47,8 @@ beforeEach(() => {
   for (const key of OPTIONAL_ENV_KEYS_TO_CLEAR) {
     delete process.env[key];
   }
-  if (ORIGINAL_EMULATOR_HOST !== undefined) {
-    process.env['FIREBASE_AUTH_EMULATOR_HOST'] = ORIGINAL_EMULATOR_HOST;
-  } else {
-    delete process.env['FIREBASE_AUTH_EMULATOR_HOST'];
-  }
+  process.env['FIREBASE_AUTH_EMULATOR_HOST'] =
+    ORIGINAL_EMULATOR_HOST ?? DEFAULT_EMULATOR_HOST;
 });
 
 afterEach(() => {

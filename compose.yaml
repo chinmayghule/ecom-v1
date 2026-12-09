@@ -24,11 +24,12 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       DATABASE_URL: postgresql://ecom:ecom_local_dev@postgres:5432/ecom_dev
       DIRECT_URL: postgresql://ecom:ecom_local_dev@postgres:5432/ecom_dev
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-demo-ecom-test}
-      # Local Compose only — the emulator runs on the host; never in production.
+      # Local-only Compose stack (development): the emulator runs on the host
+      # and is unreachable in production, where credentials are required.
       FIREBASE_AUTH_EMULATOR_HOST: ${FIREBASE_AUTH_EMULATOR_HOST:-host.docker.internal:9099}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
     ports:

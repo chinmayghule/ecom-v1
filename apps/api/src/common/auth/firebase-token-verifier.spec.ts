@@ -13,6 +13,9 @@ const BASE_ENV: NodeJS.ProcessEnv = {
   DIRECT_URL: 'postgresql://migration@db.internal:5432/migration_db',
   FIREBASE_PROJECT_ID: 'demo-ecom-test',
   CORS_ORIGINS: 'http://localhost:3000',
+  // Satisfies the fail-closed credential rule (MEDIUM-04c) for the valid-config
+  // cases below; production-rejection cases override NODE_ENV.
+  FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
 };
 
 describe('env.validation Firebase rules', () => {
