@@ -88,15 +88,10 @@ export class AdminAccountRepository {
     return row !== null;
   }
 
-  async createAdminAccount(input: {
-    readonly firebaseUid: string;
-    readonly email: string | null;
-  }): Promise<AdminAccountRecord> {
-    return this.prisma.adminAccount.create({
-      data: { firebaseUid: input.firebaseUid, email: input.email },
-      select: ADMIN_SELECT,
-    });
-  }
+  // WR-05: deliberately NO unguarded create/setStatus/delete escape hatches.
+  // Every admin mutation shipped in production goes through a locked,
+  // invariant-guarded path below (bootstrap singleton / last-admin guard);
+  // specs seed extra rows via the Prisma client directly (test-only surface).
 
   /** Take the shared admin-mutation advisory lock (first statement in tx). */
   private async acquireAdminMutationLock(tx: Prisma.TransactionClient): Promise<void> {
@@ -195,15 +190,4 @@ export class AdminAccountRepository {
     });
   }
 
-  async setAdminStatus(id: string, status: AdminAccountStatus): Promise<AdminAccountRecord> {
-    return this.prisma.adminAccount.update({
-      where: { id },
-      data: { status },
-      select: ADMIN_SELECT,
-    });
-  }
-
-  async deleteAdminAccount(id: string): Promise<void> {
-    await this.prisma.adminAccount.delete({ where: { id } });
-  }
 }

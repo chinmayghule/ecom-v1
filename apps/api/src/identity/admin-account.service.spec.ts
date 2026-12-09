@@ -232,9 +232,10 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
   it('concurrent disables of the last two ACTIVE admins leave at least one ACTIVE (MEDIUM-02)', async () => {
     const first = await service.resolveBootstrapAdmin(identity());
     expect(first).not.toBeNull();
-    const second = await repository.createAdminAccount({
-      firebaseUid: 'uid-second-admin',
-      email: 'second@example.test',
+    // WR-05: seed via the Prisma client directly (test-only surface); the
+    // production repository exposes no unguarded admin-create escape hatch.
+    const second = await prisma.adminAccount.create({
+      data: { firebaseUid: 'uid-second-admin', email: 'second@example.test' },
     });
     const results = await Promise.allSettled([
       service.disableAdmin(first!.id),
@@ -255,7 +256,12 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
     expect(created).not.toBeNull();
     const principal = await service.resolveAdminPrincipal(identity());
     expect(principal?.id).toBe(created?.id);
-    await repository.setAdminStatus(created!.id, 'DISABLED');
+    // WR-05: force DISABLED via Prisma directly (test-only); production
+    // disabling goes through the last-admin-guarded service path.
+    await prisma.adminAccount.update({
+      where: { id: created!.id },
+      data: { status: 'DISABLED' },
+    });
     expect(await service.resolveAdminPrincipal(identity())).toBeNull();
   });
 
@@ -266,9 +272,10 @@ describe('AdminAccountService — bootstrap-only seed + last-admin guard (real P
     await expect(service.removeAdmin(first!.id)).rejects.toBeInstanceOf(LastAdminProtectionError);
     expect((await repository.findById(first!.id))?.status).toBe('ACTIVE');
 
-    const second = await repository.createAdminAccount({
-      firebaseUid: 'uid-second-admin',
-      email: 'second@example.test',
+    // WR-05: seed via the Prisma client directly (test-only surface); the
+    // production repository exposes no unguarded admin-create escape hatch.
+    const second = await prisma.adminAccount.create({
+      data: { firebaseUid: 'uid-second-admin', email: 'second@example.test' },
     });
     const disabled = await service.disableAdmin(first!.id);
     expect(disabled.status).toBe('DISABLED');
