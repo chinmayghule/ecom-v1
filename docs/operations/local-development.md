@@ -1,6 +1,6 @@
-# Local Development — Phase 1
+# Local Development — Phase 1 / 1.2 (Firebase)
 
-How to run the Phase 1 API and PostgreSQL locally, apply the committed
+How to run the API and PostgreSQL locally, apply the committed
 migration, run the tests, and use the one-command gate. All values below are
 local placeholders; no real secret belongs in the repository.
 
@@ -38,19 +38,52 @@ correctly once the gate has run that step.
 - `.env` / `.env.*` — gitignored local overrides. Create one only if you need to
   change a local value; keep real provider keys out of git.
 
-**Clerk variables are historical, not target instructions.** The current Phase 1
-implementation used `CLERK_SECRET_KEY`, `CLERK_JWT_KEY`, `CLERK_WEB_ORIGIN`,
-`CLERK_ISSUER`, `CLERK_AUDIENCE`, `ADMIN_EMAILS` and `TOMBSTONE_SECRET` (all local
-placeholders in Compose). They remain only for running the historical Phase 1
-code; they are superseded by the Firebase Authentication decision
-([ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md)) and are
-not target configuration. The target provider configuration names are recorded
-in [`operations-cost.md`](../architecture/operations-cost.md) §6
-(`FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT`, `NEXT_PUBLIC_FIREBASE_*`).
-Exact emulator configuration is a Phase 1.2 planning detail. Local development and Compose use the **Firebase Authentication emulator** (owner, 2026-12-09) rather than a live Firebase project; the API and web client are pointed at the emulator host through their Firebase environment configuration.
+**Clerk variables are historical, not target instructions.** The Phase 1 Clerk
+variables (`CLERK_*`, `ADMIN_EMAILS`) and `TOMBSTONE_SECRET` are gone from the
+shipped code and `apps/api/.env.example`; `docs/identity/clerk-integration.md`
+is superseded history. The shipped provider is Firebase Authentication
+([ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md)).
+Local development and Compose use the **Firebase Authentication emulator**
+(owner, 2026-12-09) rather than a live Firebase project.
 
-Required env names are validated at boot by `apps/api/src/common/config/env.validation.ts`
-for the current Phase 1 code; the Firebase target will replace that validation.
+### Firebase environment (shipped)
+
+Required names are validated at boot by
+`apps/api/src/common/config/env.validation.ts`; see `apps/api/.env.example`
+for the committed placeholder template. Target names are also recorded in
+[`operations-cost.md`](../architecture/operations-cost.md) §6.
+
+| Variable | Meaning | Notes |
+|---|---|---|
+| `FIREBASE_PROJECT_ID` | Firebase project id, or the demo/emulator project (`demo-ecom-test` locally) | Placeholder/demo ids only in committed files |
+| `FIREBASE_AUTH_EMULATOR_HOST` | Auth emulator host as a **bare `host:port`** (e.g. `127.0.0.1:9099`); no scheme | **Never in production — never in production.** Emulator host is local/CI only; production must omit it and use the real project |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Admin SDK service-account JSON (secret-managed) | Required only outside the emulator; never commit a real value |
+| `BOOTSTRAP_ADMIN_EMAIL` | Seeds the first `AdminAccount` **only at zero rows**; inert afterwards (ADR-002 bootstrap note, D-11) | Changing it later grants nothing |
+| `CORS_ORIGINS` | Allowed web origin(s) for the API | Explicit list, never a wildcard with credentials |
+
+### Single-admin recovery (pointer)
+
+This project assumes **one administrator** — there is no second-admin
+assumption. The locked-mailbox recovery runbook lives in
+[`../architecture/operations-cost.md`](../architecture/operations-cost.md)
+**§10.1**: recovery is out-of-band via the Firebase project-owner console
+(create/reset the admin Firebase user) plus a DB operator inserting/updating
+the `admin_accounts` row with an audit entry, and break-glass manual SQL
+seeding if needed. See §10.1 for the full procedure; do not invent an
+in-band self-service path.
+
+### Emulator harness (exact gate command)
+
+The verify gate's emulator step runs the real Admin SDK against the Auth
+emulator with a demo project and zero secrets, exactly as in
+`scripts/verify-phase-01.sh`:
+
+```bash
+pnpm --filter @ecom-v1/api exec firebase emulators:exec --only auth --project demo-ecom-test "pnpm --filter @ecom-v1/api exec vitest run src/identity/firebase-emulator.e2e-spec.ts"
+```
+
+Run it standalone the same way (the emulator must actually execute the spec —
+a skipped run is a gate failure, not a pass).
 
 ## Database and test commands
 
@@ -80,10 +113,13 @@ pnpm run verify:phase-01
 
 `scripts/verify-phase-01.sh` runs, in order: the Vite+ check (lint), strict API
 TypeScript typecheck, Prisma client generation, API build, `db:deploy` against a
-fresh disposable database, `db:test` (apply/reset/re-apply plus constraints), the
-full test suite, and the Compose configuration check. It also runs
-`docker compose build api` when a Docker daemon is reachable and prints an
-explicit skip otherwise — no Compose runtime pass is claimed without a daemon.
+fresh **disposable database** (never a developer database), `db:test`
+(apply/reset/re-apply plus constraints), the full test suite, the Compose
+configuration check, a Compose build when a Docker daemon is reachable (an
+explicit skip is printed otherwise — no Compose runtime pass is claimed
+without a daemon), and finally the Firebase Auth emulator harness step
+(`firebase emulators:exec`, above) which runs the real-Admin-SDK emulator
+spec and fails loudly if it was skipped.
 `.github/workflows/ci.yml` calls the same command on every push and pull request.
 
 ## Compose startup and readiness

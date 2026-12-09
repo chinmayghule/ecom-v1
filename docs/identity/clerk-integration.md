@@ -1,5 +1,11 @@
 # Clerk Integration Contract (Phase 1, historical)
 
+> **Superseded / historical — do not follow.** This document is Phase 1 Clerk
+> evidence, migrated by Phase 1.2 to Firebase Authentication per
+> [ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md). Do
+> not configure, verify or provision against Clerk for the target system; the
+> body below is kept unchanged as history only.
+
 > **Historical (superseded).** This is the Phase 1 Clerk configuration contract,
 > kept as evidence. The confirmed target identity provider is Firebase
 > Authentication ([ADR-001](../architecture/decisions/ADR-001-firebase-authentication.md)):

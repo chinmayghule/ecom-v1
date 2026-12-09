@@ -144,6 +144,13 @@ are deferred to Plan 02. Exact pins only, no floating versions.
 
 Approval date: **2026-12-09** (user_response: "approved — firebase-tools@15.37.0").
 
+**Confirmation (Phase 1.2 Plan 08, 2026-12-09):** both pins above are confirmed
+as installed exactly — `firebase-admin@14.5.1` (Apache-2.0, runtime) and
+`firebase-tools@15.37.0` (MIT, dev-only) in `apps/api/package.json`; licences
+and the 2026-12-09 approval date are as recorded in this section (Plan 01).
+`@clerk/backend` was removed from runtime by the Firebase migration and must
+not be reintroduced.
+
 ## 5. Provenance
 
 - All version pins above were verified against the official npm registry with
